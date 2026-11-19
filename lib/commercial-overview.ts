@@ -90,3 +90,13 @@ export function validityLabel(validity: QuoteValidity) {
 export function followupMessage(quote: Pick<CommercialQuote, 'number' | 'project'>, contactName = '') {
   return `Hola${contactName ? `, ${contactName}` : ''}.\n\nLes escribo para consultar si pudieron revisar la cotización ${quote.number}, correspondiente a ${quote.project}.\n\n¿Tienen alguna consulta o necesitan ajustar el alcance? Quedo atento para coordinar los próximos pasos.\n\nSaludos.`;
 }
+
+// Cotizaciones enviadas que llevan días sin respuesta. Usa la fecha en que se congeló (envió) la versión.
+export const AWAITING_RESPONSE_DAYS = 7;
+export function awaitingResponseDays(quote: Pick<CommercialQuote, 'status' | 'updatedAt'>, referenceDate = businessDate(), threshold = AWAITING_RESPONSE_DAYS) {
+  if (quote.status !== 'Enviada') return null;
+  const sent = dayNumber((quote.updatedAt || '').slice(0, 10)), today = dayNumber(referenceDate);
+  if (sent === null || today === null) return null;
+  const days = today - sent;
+  return days >= threshold ? days : null;
+}

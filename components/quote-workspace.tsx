@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { downloadFile } from '@/components/catalog-import-panel';
-import { commercialOverview, commercialQuotesCsv, EMPTY_QUOTE_FILTERS, filterCommercialQuotes, followupMessage, quoteValidity, validityLabel, type CommercialQuote, type QuoteFilters } from '@/lib/commercial-overview';
+import { awaitingResponseDays, commercialOverview, commercialQuotesCsv, EMPTY_QUOTE_FILTERS, filterCommercialQuotes, followupMessage, quoteValidity, validityLabel, type CommercialQuote, type QuoteFilters } from '@/lib/commercial-overview';
 import { mailtoUrl, whatsappUrl } from '@/lib/sharing';
 
 type WorkspaceQuote = CommercialQuote & { locked: boolean; marginPercent: string };
@@ -13,8 +13,8 @@ type Contact = { publicId: string; name: string; contactName: string; email: str
 const money = (value: string, currency: string) => Number.isFinite(Number(value)) ? `${Number(value).toLocaleString('es-CL', { maximumFractionDigits: currency === 'CLP' ? 0 : 4 })} ${currency}` : 'Importe por revisar';
 const control = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg border bg-white px-3 text-sm';
 
-export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, query, online, onClearSearch, onManage, onEdit, onDelete }: {
-  quotes: T[]; clients: Contact[]; query: string; online: boolean; onClearSearch(): void; onManage?: (quote: T) => void; onEdit?: (quote: T) => void; onDelete?: (quote: T) => void;
+export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, query, online, onClearSearch, onManage, onEdit, onDelete, onDuplicate }: {
+  quotes: T[]; clients: Contact[]; query: string; online: boolean; onClearSearch(): void; onManage?: (quote: T) => void; onEdit?: (quote: T) => void; onDelete?: (quote: T) => void; onDuplicate?: (quote: T) => void;
 }) {
   const [filters, setFilters] = useState<QuoteFilters>({ ...EMPTY_QUOTE_FILTERS });
   const [selected, setSelected] = useState<T | null>(null), [message, setMessage] = useState('');
@@ -32,8 +32,10 @@ export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, quer
     {onEdit && !quote.locked && quote.status === 'Borrador' && <Button size="sm" variant="outline" onClick={() => onEdit(quote)}>Editar</Button>}
     {onDelete && !quote.locked && quote.status === 'Borrador' && <Button size="sm" variant="ghost" className="text-red-700" onClick={() => onDelete(quote)}>Eliminar</Button>}
     {onManage && <Button size="sm" variant="outline" onClick={() => onManage(quote)}>Gestionar</Button>}
+    {onDuplicate && quote.status !== 'Eliminada' && <Button size="sm" variant="ghost" onClick={() => onDuplicate(quote)}>Duplicar</Button>}
     {quote.status === 'Enviada' && <Button size="sm" variant="outline" onClick={() => beginFollowup(quote)}>Seguimiento</Button>}
   </div>;
+  const waitingBadge = (quote: T) => { const days = awaitingResponseDays(quote); return days === null ? null : <p className="mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">Sin respuesta hace {days} días</p>; };
   const contact = selected ? clients.find(client => client.publicId === selected.clientPublicId) : undefined;
   let emailLink = '', phoneLink = '';
   if (contact && selected) {
@@ -72,9 +74,10 @@ export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, quer
         <div><p className="break-words font-medium">{quote.clientName}</p><p className="break-words text-sm text-slate-600">{quote.project}</p></div>
         <div className="flex flex-wrap justify-between gap-2 text-sm"><span>{quote.issueDate} · R{quote.revision}</span><strong>{money(quote.total, quote.currency)}</strong></div>
         {validity.state !== 'not_applicable' && <p className={validity.state === 'expired' ? 'text-sm font-medium text-red-700' : 'text-sm text-slate-600'}>{validityLabel(validity)}{validity.expiresOn ? ` · ${validity.expiresOn}` : ''}</p>}
+        {waitingBadge(quote)}
         {actions(quote)}
       </article>; })}</div>
-      <div className="hidden overflow-x-auto rounded-xl border bg-white xl:block" tabIndex={0} role="region" aria-label="Listado de cotizaciones"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-600"><tr>{['Cotización', 'Cliente / proyecto', 'Estado / vigencia', 'Margen', 'Total', 'Acciones'].map(title => <th key={title} scope="col" className="p-3">{title}</th>)}</tr></thead><tbody>{rows.map(quote => { const validity = quoteValidity(quote); return <tr key={quote.publicId} className="border-t"><td className="p-3"><strong>{quote.number}</strong><p className="text-xs text-slate-500">{quote.issueDate} · R{quote.revision}</p></td><td className="max-w-80 break-words p-3"><p className="font-medium">{quote.clientName}</p><p className="text-xs text-slate-600">{quote.project}</p></td><td className="p-3"><span className="text-xs font-semibold">{quote.status}</span>{validity.state !== 'not_applicable' && <p className={validity.state === 'expired' ? 'mt-1 text-xs text-red-700' : 'mt-1 text-xs text-slate-600'}>{validityLabel(validity)}{validity.expiresOn && <span className="block">{validity.expiresOn}</span>}</p>}</td><td className="p-3 text-right">{Number(quote.marginPercent).toFixed(1)}%</td><td className="whitespace-nowrap p-3 text-right font-semibold">{money(quote.total, quote.currency)}</td><td className="p-3">{actions(quote)}</td></tr>; })}</tbody></table></div>
+      <div className="hidden overflow-x-auto rounded-xl border bg-white xl:block" tabIndex={0} role="region" aria-label="Listado de cotizaciones"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-600"><tr>{['Cotización', 'Cliente / proyecto', 'Estado / vigencia', 'Margen', 'Total', 'Acciones'].map(title => <th key={title} scope="col" className="p-3">{title}</th>)}</tr></thead><tbody>{rows.map(quote => { const validity = quoteValidity(quote); return <tr key={quote.publicId} className="border-t"><td className="p-3"><strong>{quote.number}</strong><p className="text-xs text-slate-500">{quote.issueDate} · R{quote.revision}</p></td><td className="max-w-80 break-words p-3"><p className="font-medium">{quote.clientName}</p><p className="text-xs text-slate-600">{quote.project}</p></td><td className="p-3"><span className="text-xs font-semibold">{quote.status}</span>{validity.state !== 'not_applicable' && <p className={validity.state === 'expired' ? 'mt-1 text-xs text-red-700' : 'mt-1 text-xs text-slate-600'}>{validityLabel(validity)}{validity.expiresOn && <span className="block">{validity.expiresOn}</span>}</p>}{waitingBadge(quote)}</td><td className="p-3 text-right">{Number(quote.marginPercent).toFixed(1)}%</td><td className="whitespace-nowrap p-3 text-right font-semibold">{money(quote.total, quote.currency)}</td><td className="p-3">{actions(quote)}</td></tr>; })}</tbody></table></div>
     </>}
     <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(null); }}><DialogContent className="sm:max-w-xl"><DialogHeader><DialogTitle>Preparar seguimiento · {selected?.number}</DialogTitle><DialogDescription>Revisa el mensaje y envíalo desde tu aplicación de correo o WhatsApp. Adjunta el PDF por separado si lo necesitas.</DialogDescription></DialogHeader>
       <div className="space-y-3"><p className="break-words text-sm"><strong>{contact?.name || selected?.clientName}</strong><br />{contact?.email || 'Sin correo en la ficha'} · {contact?.phone || 'Sin teléfono en la ficha'}</p><label className="block text-sm">Mensaje<Textarea aria-label="Mensaje de seguimiento" value={message} onChange={e => setMessage(e.target.value)} rows={7} maxLength={4000} /></label>

@@ -150,6 +150,8 @@ import { composeQuoteLines, materialGroupsSchema, materialLines, type MaterialGr
 import { MaterialGroupsEditor } from "@/components/material-groups-editor";
 import { QuoteMaterialsPanel } from "@/components/quote-materials-panel";
 import { DocumentShare } from "@/components/document-share";
+import { ClientImportDialog } from "@/components/client-import-dialog";
+import { QUOTE_TEMPLATES, applyQuoteTemplate, belowTargetMargin } from "@/lib/quote-templates";
 import { businessDate } from "@/lib/dates";
 import {
   EXECUTION_ENTRY_TYPES,
@@ -607,9 +609,10 @@ export default function CotizadorApp() {
   const [bundlesRevision, setBundlesRevision] = useState(0);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
+  const [copySource, setCopySource] = useState<Quote | null>(null);
   const handleQuoteOpenChange = useCallback((open: boolean) => {
     setQuoteOpen(open);
-    if (!open) setEditingQuote(null);
+    if (!open) { setEditingQuote(null); setCopySource(null); }
   }, []);
   const [selectedQuote, setSelectedQuote] = useState<Quote | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<WorkOrder | null>(null);
@@ -1192,7 +1195,7 @@ export default function CotizadorApp() {
             </Button>
             {can("quotes.write") && (
               <Button
-                onClick={() => { setEditingQuote(null); setQuoteOpen(true); }}
+                onClick={() => { setEditingQuote(null); setCopySource(null); setQuoteOpen(true); }}
                 className="bg-blue-600 text-white hover:bg-blue-700"
                 aria-label="Nueva cotización"
               >
@@ -1214,7 +1217,7 @@ export default function CotizadorApp() {
               onSection={(next) => { setQuery(""); setSection(next); }}
               onOpenQuote={can("quotes.flow") || can("documents.quote") ? setSelectedQuote : undefined}
               onOpenOrder={can("orders.write") || can("documents.order") ? setSelectedOrder : undefined}
-              onNewQuote={() => { setEditingQuote(null); setQuoteOpen(true); }}
+              onNewQuote={() => { setEditingQuote(null); setCopySource(null); setQuoteOpen(true); }}
               onImport={() => importRef.current?.click()}
               importing={importing}
               canCreateQuote={can("quotes.write")}
@@ -1273,6 +1276,7 @@ export default function CotizadorApp() {
                       />
                     </div>
                   )}
+                  {section === "clients" && can("clients.write") && online && <ClientImportDialog clients={data.clients} onImported={refresh} />}
                   {section === "clients" && can("clients.write") && (
                     <Button onClick={() => { setEditingClient(null); setClientOpen(true); }}>
                       <Plus /> Cliente
@@ -1298,7 +1302,8 @@ export default function CotizadorApp() {
                       ? setSelectedQuote
                       : undefined
                   }
-                  onEdit={can("quotes.write") ? (quote) => { setEditingQuote(quote); setQuoteOpen(true); } : undefined}
+                  onEdit={can("quotes.write") ? (quote) => { setEditingQuote(quote); setCopySource(null); setQuoteOpen(true); } : undefined}
+                  onDuplicate={can("quotes.write") ? (quote) => { setEditingQuote(null); setCopySource(quote); setQuoteOpen(true); } : undefined}
                 />
               )}
               {section === "clients" && (
@@ -1359,11 +1364,12 @@ export default function CotizadorApp() {
       )}
       {quoteOpen && can("quotes.write") && (
         <QuoteDialog
-          key={`quote-${data.session.user.publicId}-${editingQuote?.publicId || "new"}`}
+          key={`quote-${data.session.user.publicId}-${editingQuote?.publicId || (copySource ? `copy-${copySource.publicId}` : "new")}`}
           open={quoteOpen}
           onOpenChange={handleQuoteOpenChange}
           data={data}
           quote={editingQuote}
+          copyOf={copySource}
           online={online}
           onSaved={() => {
             refresh();
@@ -2545,6 +2551,7 @@ function QuoteDialog({
   onOpenChange,
   data,
   quote,
+  copyOf = null,
   online,
   onSaved,
   onQueued,
@@ -2553,12 +2560,13 @@ function QuoteDialog({
   onOpenChange: (v: boolean) => void;
   data: DashboardData;
   quote: Quote | null;
+  copyOf?: Quote | null;
   online: boolean;
   onSaved: () => void;
   onQueued: () => void;
 }) {
   const settings = data.economicSettings;
-  const quotePublicId = quote?.publicId || "";
+  const quotePublicId = quote?.publicId || copyOf?.publicId || "";
   const [clientId, setClientId] = useState("");
   const [contactId, setContactId] = useState("main");
   const [autoMode, setAutoMode] = useState<AutoPricingMode>("markup");
@@ -2570,7 +2578,7 @@ function QuoteDialog({
   const [materialGroups, setMaterialGroups] = useState<MaterialGroup[]>([]);
   const [catalogId, setCatalogId] = useState("");
   const [saving, setSaving] = useState(false);
-  const [loadingDetails, setLoadingDetails] = useState(Boolean(quote));
+  const [loadingDetails, setLoadingDetails] = useState(Boolean(quote || copyOf));
   const [discount, setDiscount] = useState(() => numberValue(settings.discount_percent, 0));
   const [taxPercent, setTaxPercent] = useState(19);
   const [overheadPercent, setOverheadPercent] = useState(() => numberValue(settings.overhead_percent, 10));
@@ -2609,12 +2617,13 @@ function QuoteDialog({
       try {
         const detail = await cachedApi<QuoteDetail>(`/api/quotes?publicId=${encodeURIComponent(quotePublicId)}`);
         if (cancelled) return;
-        setClientId(detail.quote.clientPublicId || "");
-        setContactId(detail.contact?.id || "main");
+        // Al duplicar se elige otro cliente: se parte sin cliente ni contacto.
+        setClientId(copyOf ? "" : detail.quote.clientPublicId || "");
+        setContactId(copyOf ? "main" : detail.contact?.id || "main");
         setAutoMode(detail.commercial.autoPricingMode === "margin" ? "margin" : "markup");
         setAutoPercent(Number(detail.commercial.autoPricingPercent ?? 25));
         setProject(detail.quote.project);
-        setIssueDate(detail.quote.issueDate);
+        setIssueDate(copyOf ? today() : detail.quote.issueDate);
         setQuoteCurrency(detail.quote.currency);
         setLines((detail.manualItems ?? detail.items).map((item) => ({ ...item, rowId: crypto.randomUUID() })));
         setMaterialGroups(detail.materialGroups ?? []);
@@ -2639,7 +2648,7 @@ function QuoteDialog({
       }
     })();
     return () => { cancelled = true; };
-  }, [open, quotePublicId, onOpenChange]);
+  }, [open, quotePublicId, copyOf, onOpenChange]);
   const addCatalog = () => {
     const item = data.catalogItems.find(
       (entry) => entry.publicId === catalogId,
@@ -2694,6 +2703,18 @@ function QuoteDialog({
       return next;
     });
   };
+  const applyTemplate = (id: string) => {
+    const applied = applyQuoteTemplate(id);
+    if (!applied) return;
+    setMaterialGroups(applied.groups);
+    setPaymentTerms(applied.template.paymentTerms);
+    setDeliveryTerms(applied.template.deliveryTerms);
+    setValidityDays(applied.template.validityDays);
+    setTechnicalValidation(applied.template.technicalValidation);
+    setScopeExclusions(applied.template.scopeExclusions);
+    toast.success(`Plantilla «${applied.template.name}» aplicada. Complete los materiales de cada lista.`);
+  };
+  const lowMargin = belowTargetMargin(calculated.marginPercent, targetMarginPercent, calculated.grossSubtotal);
   const selectedContact: QuoteContact | undefined = contacts.find((item) => item.id === contactId) ?? contacts[0];
   const save = async () => {
     if (!client || !project.trim() || (!lines.length && !materialGroups.length)) {
@@ -2762,12 +2783,21 @@ function QuoteDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[92vh] overflow-x-hidden overflow-y-auto sm:max-w-6xl">
         <DialogHeader>
-          <DialogTitle>{quote ? `Editar ${quote.number}` : "Nueva cotización"}</DialogTitle>
+          <DialogTitle>{quote ? `Editar ${quote.number}` : copyOf ? `Duplicar ${copyOf.number}` : "Nueva cotización"}</DialogTitle>
           <DialogDescription>
             {quote ? "Los cambios conservan el número y la trazabilidad de esta revisión." : "Los valores azules son internos; no se mostrarán al cliente."}
           </DialogDescription>
         </DialogHeader>
         {loadingDetails ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500"><Loader2 className="animate-spin" /> Cargando borrador…</div> : <>
+        {!quote && !copyOf && !lines.length && !materialGroups.length && (
+          <div className="space-y-2 md:max-w-xl">
+            <Label>Partir desde una plantilla (opcional)</Label>
+            <select value="" onChange={(event) => applyTemplate(event.target.value)} className="h-10 w-full rounded-md border bg-white px-3 text-sm" aria-label="Plantilla de cotización">
+              <option value="">Cotización en blanco</option>
+              {QUOTE_TEMPLATES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+        )}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[1fr_1fr_130px_150px]">
           <div className="space-y-2">
             <Label>Cliente</Label>
@@ -2941,6 +2971,12 @@ function QuoteDialog({
           )}
         </div>
         <BundlePicker currency={quoteCurrency} existing={lines} groupedCatalogIds={materialGroups.flatMap(g => g.materials.map(m => m.catalogItemPublicId))} onApply={copies => setLines(current => [...current, ...copies.map(line => ({ ...line, rowId: crypto.randomUUID() }))])} />
+        {materialGroups.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+            <span>Cada lista tiene su propio porcentaje. Puede usar el de la cotización ({autoMode === "margin" ? "margen" : "recargo"} {autoPercent}%) en todas.</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => setMaterialGroups((current) => current.map((group) => ({ ...group, pricingMode: autoMode, pricingPercent: autoPercent })))}>Aplicar a todas las listas</Button>
+          </div>
+        )}
         <MaterialGroupsEditor groups={materialGroups} onChange={setMaterialGroups} catalog={data.catalogItems.filter(item => !lines.some(line => line.sourceCatalogItemPublicId === item.publicId))} currency={quoteCurrency} economic={economic} />
         {materialCalculationError && <p role="alert" className="text-sm text-red-700">{materialCalculationError}</p>}
         <div className="grid gap-4 md:grid-cols-[1fr_320px]">
@@ -3008,6 +3044,11 @@ function QuoteDialog({
             <div className="space-y-2 sm:col-span-2 lg:col-span-3"><Label>Observaciones comerciales</Label><textarea value={notes} onChange={(event) => setNotes(event.target.value)} className="min-h-20 w-full rounded-md border bg-white px-3 py-2 text-sm" /></div>
           </CardContent>
         </Card>
+        {lowMargin && (
+          <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <strong>Margen bajo el objetivo:</strong> la cotización deja {calculated.marginPercent.toFixed(1)}% y el objetivo es {targetMarginPercent}%. Revise los porcentajes de venta o el descuento antes de enviarla.
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancelar
