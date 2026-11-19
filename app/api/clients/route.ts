@@ -4,6 +4,7 @@ import { getDb } from "@/db";
 import { clients } from "@/db/schema";
 import { writeAuditEvent } from "@/lib/audit";
 import { authorizationResponse, requirePermission } from "@/lib/auth";
+import { clientContactsSchema } from "@/lib/client-contacts";
 import { isValidChileRut, normalizeChileRut } from "@/lib/clients";
 
 const clientFieldsSchema = z.object({
@@ -16,6 +17,7 @@ const clientFieldsSchema = z.object({
   businessActivity: z.string().trim().max(180).default(""),
   commune: z.string().trim().max(120).default(""),
   city: z.string().trim().max(120).default(""),
+  contacts: clientContactsSchema,
 });
 const createClientSchema = clientFieldsSchema.extend({ publicId: z.string().uuid().optional() });
 const updateClientSchema = clientFieldsSchema.extend({
@@ -48,8 +50,8 @@ export async function POST(request: Request) {
     const { publicId: _requestedPublicId, ...fields } = input;
     void _requestedPublicId;
     const fullRecord = clientRecord(fields);
-    const { businessActivity: _activity, commune: _commune, city: _city, ...record } = fullRecord;
-    void _activity; void _commune; void _city;
+    const { businessActivity: _activity, commune: _commune, city: _city, contacts: _contacts, ...record } = fullRecord;
+    void _activity; void _commune; void _city; void _contacts;
     if (await duplicateRut(db, ownerEmail, record.taxId)) {
       return Response.json({ error: "Ya existe un cliente activo con ese RUT." }, { status: 409 });
     }
@@ -84,8 +86,8 @@ export async function PATCH(request: Request) {
     const { publicId, expectedUpdatedAt: _expectedUpdatedAt, ...fields } = input;
     void _expectedUpdatedAt;
     const fullRecord = clientRecord(fields);
-    const { businessActivity: _activity, commune: _commune, city: _city, ...record } = fullRecord;
-    void _activity; void _commune; void _city;
+    const { businessActivity: _activity, commune: _commune, city: _city, contacts: _contacts, ...record } = fullRecord;
+    void _activity; void _commune; void _city; void _contacts;
     if (await duplicateRut(db, ownerEmail, record.taxId, publicId)) {
       return Response.json({ error: "Ya existe otro cliente activo con ese RUT." }, { status: 409 });
     }

@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { appSettings, billingDocuments, billingPayments, clients, documentSnapshots, materialRequestItems, materialRequests, purchaseRequestItems, purchaseRequests, quoteEvents, quoteItems, quotes, suppliers, workOrderActivities, workOrderCosts, workOrderEvidence, workOrders, workOrderSignoffs } from "@/db/schema";
 import { writeAuditEvent } from "@/lib/audit";
 import { AuthorizationError, authorizationResponse, requirePermission } from "@/lib/auth";
+import { readQuoteContact } from "@/lib/client-contacts";
 import { buildClosureReportPdf, buildCollectionDocumentPdf, buildPurchaseOrderPdf, buildQuotePdf, buildWorkOrderPdf } from "@/lib/pdf-documents";
 import { canAccessWorkOrder } from "@/lib/work-orders";
 
@@ -115,7 +116,9 @@ export async function POST(request: Request) {
       if (!quote.locked) return Response.json({ error: "Congele la versión antes de emitir su PDF controlado." }, { status: 409 });
       const items = await db.select().from(quoteItems).where(and(eq(quoteItems.ownerEmail, ownerEmail), eq(quoteItems.quotePublicId, quote.publicId))).orderBy(quoteItems.position);
       const clientRows = quote.clientPublicId ? await db.select().from(clients).where(and(eq(clients.ownerEmail, ownerEmail), eq(clients.publicId, quote.clientPublicId))).limit(1) : [];
-      bytes = buildQuotePdf({ company, client: clientRows[0], quote, items });
+      const quoteContact = readQuoteContact(quote.payloadJson);
+      const pdfClient = clientRows[0] && quoteContact ? { ...clientRows[0], contactName: quoteContact.name, email: quoteContact.email || clientRows[0].email, phone: quoteContact.phone || clientRows[0].phone } : clientRows[0];
+      bytes = buildQuotePdf({ company, client: pdfClient, quote, items });
       documentNumber = quote.number;
       revision = quote.revision;
       quotePublicId = quote.publicId;

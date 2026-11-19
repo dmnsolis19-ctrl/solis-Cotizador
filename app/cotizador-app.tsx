@@ -128,7 +128,8 @@ import {
   type StoredOperation,
 } from "@/lib/offline-queue";
 import { syncOperationLabel } from "@/lib/sync-contract";
-import { calculateQuote, type QuoteLine } from "@/lib/pricing";
+import { calculateQuote, priceFromCost, type AutoPricingMode, type QuoteLine } from "@/lib/pricing";
+import { contactOptions, type ClientContact, type QuoteContact } from "@/lib/client-contacts";
 import { cachedQuoteDetail, overlayOfflineExecution } from "@/lib/offline-records";
 import { AccountingPanel } from "@/components/accounting-panel";
 import { OrderMaterialsPanel } from "@/components/order-materials-panel";
@@ -180,9 +181,10 @@ type Client = {
   phone: string;
   address: string;
   businessActivity?: string; commune?: string; city?: string;
+  contacts?: ClientContact[];
   updatedAt: string;
 };
-type QuoteLineDraft = QuoteLine & { rowId: string };
+type QuoteLineDraft = QuoteLine & { rowId: string; autoPrice?: boolean };
 type CatalogItem = {
   publicId: string;
   code: string;
@@ -224,12 +226,16 @@ type Quote = {
   updatedAt: string;
   payloadJson?: string;
 };
+type QuoteDetailLine = QuoteLine & { autoPrice?: boolean };
 type QuoteDetail = {
   quote: Quote;
   items: QuoteLine[];
-  manualItems?: QuoteLine[];
+  manualItems?: QuoteDetailLine[];
+  contact?: QuoteContact | null;
   materialGroups: MaterialGroup[];
   commercial: {
+    autoPricingMode?: AutoPricingMode;
+    autoPricingPercent?: number;
     taxPercent: number;
     overheadPercent: number;
     contingencyPercent: number;
@@ -496,6 +502,7 @@ function overlayPendingOperations(
         email: String(payload.email || ""),
         phone: String(payload.phone || ""),
         address: String(payload.address || ""),
+        contacts: Array.isArray(payload.contacts) ? (payload.contacts as ClientContact[]) : [],
         updatedAt: String(payload.expectedUpdatedAt || operation.createdAt),
       };
       next.clients = [
@@ -2317,14 +2324,21 @@ function ClientDialog({
   onQueued: (client: Client) => void;
 }) {
   const [saving, setSaving] = useState(false);
+  const [extraContacts, setExtraContacts] = useState<ClientContact[]>([]);
+  const [contactsFor, setContactsFor] = useState<string>("");
+  const contactsKey = `${open}:${client?.publicId ?? "new"}:${client?.updatedAt ?? ""}`;
+  if (contactsFor !== contactsKey) { setContactsFor(contactsKey); setExtraContacts(open ? client?.contacts ?? [] : []); }
+  const updateContact = (id: string, changes: Partial<ClientContact>) => setExtraContacts((current) => current.map((item) => item.id === id ? { ...item, ...changes } : item));
   const save = async (form: FormData) => {
     setSaving(true);
     try {
+      const cleanContacts = extraContacts.filter((item) => item.name.trim() || item.email.trim() || item.phone.trim()).map((item) => ({ ...item, name: item.name.trim() || "Contacto" }));
       const payload = {
         publicId: client?.publicId ?? crypto.randomUUID(),
         ...(client?.updatedAt ? { expectedUpdatedAt: client.updatedAt } : {}),
         ...Object.fromEntries(form),
-      } as Record<string, string>;
+        contacts: cleanContacts,
+      } as Record<string, unknown> as Record<string, string> & { contacts: ClientContact[] };
       const operation = client ? "client.update" : "client.create";
       const result = await executeOrQueue(operation, payload);
       if (result.queued) {
@@ -2336,6 +2350,7 @@ function ClientDialog({
           email: payload.email || "",
           phone: payload.phone || "",
           address: payload.address || "",
+          contacts: cleanContacts,
           updatedAt: new Date().toISOString(),
         });
         toast.warning(client ? "Cambios del cliente guardados en la cola offline." : "Cliente guardado en la cola offline.");
@@ -2363,12 +2378,29 @@ function ClientDialog({
           <Field name="name" label="Razón social o nombre" defaultValue={client?.name} required minLength={2} maxLength={180} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field name="taxId" label="RUT" defaultValue={client?.taxId} maxLength={20} />
-            <Field name="contactName" label="Contacto" defaultValue={client?.contactName} maxLength={180} />
+            <Field name="contactName" label="Contacto principal" defaultValue={client?.contactName} maxLength={180} />
           </div>
           <Field name="email" label="Correo" type="email" defaultValue={client?.email} maxLength={254} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field name="phone" label="Teléfono" defaultValue={client?.phone} maxLength={60} />
             <Field name="address" label="Dirección" defaultValue={client?.address} maxLength={500} />
+          </div>
+          <div className="space-y-3 rounded-lg border bg-slate-50 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div><p className="text-sm font-medium">Otros contactos</p><p className="text-xs text-slate-500">Por área o persona (compras, finanzas, obra…). Podrá elegir uno en cada cotización.</p></div>
+              <Button type="button" variant="outline" size="sm" onClick={() => setExtraContacts((current) => [...current, { id: crypto.randomUUID(), name: "", role: "", email: "", phone: "" }])}><Plus /> Agregar contacto</Button>
+            </div>
+            {extraContacts.map((contact, position) => (
+              <div key={contact.id} className="grid gap-2 rounded-md border bg-white p-2 sm:grid-cols-2">
+                <Input value={contact.name} onChange={(event) => updateContact(contact.id, { name: event.target.value })} placeholder="Nombre" aria-label={`Nombre del contacto ${position + 1}`} maxLength={180} />
+                <Input value={contact.role} onChange={(event) => updateContact(contact.id, { role: event.target.value })} placeholder="Área o cargo" aria-label={`Área del contacto ${position + 1}`} maxLength={120} />
+                <Input type="email" value={contact.email} onChange={(event) => updateContact(contact.id, { email: event.target.value })} placeholder="Correo" aria-label={`Correo del contacto ${position + 1}`} maxLength={254} />
+                <div className="flex gap-2">
+                  <Input value={contact.phone} onChange={(event) => updateContact(contact.id, { phone: event.target.value })} placeholder="Teléfono" aria-label={`Teléfono del contacto ${position + 1}`} maxLength={60} />
+                  <Button type="button" variant="ghost" size="icon-xs" onClick={() => setExtraContacts((current) => current.filter((item) => item.id !== contact.id))} aria-label={`Quitar contacto ${position + 1}`}><X /></Button>
+                </div>
+              </div>
+            ))}
           </div>
           <Field name="businessActivity" label="Giro para facturación" defaultValue={client?.businessActivity} maxLength={180} />
           <div className="grid gap-4 sm:grid-cols-2"><Field name="commune" label="Comuna" defaultValue={client?.commune} maxLength={120} /><Field name="city" label="Ciudad" defaultValue={client?.city} maxLength={120} /></div>
@@ -2528,6 +2560,9 @@ function QuoteDialog({
   const settings = data.economicSettings;
   const quotePublicId = quote?.publicId || "";
   const [clientId, setClientId] = useState("");
+  const [contactId, setContactId] = useState("main");
+  const [autoMode, setAutoMode] = useState<AutoPricingMode>("markup");
+  const [autoPercent, setAutoPercent] = useState(25);
   const [project, setProject] = useState("");
   const [issueDate, setIssueDate] = useState(today());
   const [quoteCurrency, setQuoteCurrency] = useState("CLP");
@@ -2560,7 +2595,10 @@ function QuoteDialog({
   let groupLines: QuoteLine[] = [];
   let materialCalculationError = "";
   try { groupLines = materialLines(materialGroups, economic); } catch (error) { materialCalculationError = error instanceof Error ? error.message : "Revise los materiales."; }
-  const calculated = calculateQuote([...lines, ...groupLines], economic);
+  // El precio de las partidas en modo automático se deriva del costo y del porcentaje único de la cotización.
+  const pricedLines: QuoteLineDraft[] = lines.map((line) => line.autoPrice ? { ...line, unitPrice: priceFromCost(line.unitCost, autoMode, autoPercent, economic) } : line);
+  const contacts = contactOptions(client);
+  const calculated = calculateQuote([...pricedLines, ...groupLines], economic);
 
   // A new dialog mounts for every opening. Background refreshes update the
   // library around it without replacing the user's in-progress form state.
@@ -2572,6 +2610,9 @@ function QuoteDialog({
         const detail = await cachedApi<QuoteDetail>(`/api/quotes?publicId=${encodeURIComponent(quotePublicId)}`);
         if (cancelled) return;
         setClientId(detail.quote.clientPublicId || "");
+        setContactId(detail.contact?.id || "main");
+        setAutoMode(detail.commercial.autoPricingMode === "margin" ? "margin" : "markup");
+        setAutoPercent(Number(detail.commercial.autoPricingPercent ?? 25));
         setProject(detail.quote.project);
         setIssueDate(detail.quote.issueDate);
         setQuoteCurrency(detail.quote.currency);
@@ -2630,9 +2671,9 @@ function QuoteDialog({
     setCatalogId("");
   };
   const addManualLine = () => {
-    setLines((current) => [...current, { rowId: crypto.randomUUID(), name: "Nueva partida", detail: "", quantity: 1, unit: "un", unitCost: 0, unitPrice: 0 }]);
+    setLines((current) => [...current, { rowId: crypto.randomUUID(), name: "Nueva partida", detail: "", quantity: 1, unit: "un", unitCost: 0, unitPrice: 0, autoPrice: true }]);
   };
-  const updateLine = (index: number, changes: Partial<QuoteLine>) => {
+  const updateLine = (index: number, changes: Partial<QuoteLineDraft>) => {
     setLines((current) => current.map((item, position) => position === index ? { ...item, ...changes } : item));
   };
   const duplicateLine = (index: number) => {
@@ -2653,6 +2694,7 @@ function QuoteDialog({
       return next;
     });
   };
+  const selectedContact: QuoteContact | undefined = contacts.find((item) => item.id === contactId) ?? contacts[0];
   const save = async () => {
     if (!client || !project.trim() || (!lines.length && !materialGroups.length)) {
       toast.error("Seleccione cliente, proyecto y al menos una partida.");
@@ -2669,6 +2711,9 @@ function QuoteDialog({
       ...(quote ? { expectedUpdatedAt: quote.updatedAt } : {}),
       clientPublicId: client.publicId,
       clientName: client.name,
+      ...(selectedContact ? { contact: selectedContact } : {}),
+      autoPricingMode: autoMode,
+      autoPricingPercent: autoPercent,
       project,
       issueDate,
       currency: quoteCurrency,
@@ -2679,13 +2724,14 @@ function QuoteDialog({
       notes,
       technicalValidation, scopeExclusions,
       materialGroups: validatedGroups.data,
-      items: lines.map((line) => ({
+      items: pricedLines.map((line) => ({
         name: line.name,
         detail: line.detail,
         quantity: line.quantity,
         unit: line.unit,
         unitCost: line.unitCost,
         unitPrice: line.unitPrice,
+        autoPrice: Boolean(line.autoPrice),
         sourceBundleId: line.sourceBundleId,
         sourceCatalogItemPublicId: line.sourceCatalogItemPublicId,
       })),
@@ -2727,7 +2773,7 @@ function QuoteDialog({
             <Label>Cliente</Label>
             <select
               value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
+              onChange={(e) => { setClientId(e.target.value); setContactId("main"); }}
               className="h-10 w-full rounded-md border bg-white px-3 text-sm"
             >
               <option value="">Seleccione un cliente</option>
@@ -2762,6 +2808,16 @@ function QuoteDialog({
           </div>
           <FieldControlled label="Fecha de emisión" value={issueDate} onChange={setIssueDate} type="date" />
         </div>
+        {client && (
+          <div className="space-y-2 md:max-w-xl">
+            <Label>Contacto para esta cotización</Label>
+            {contacts.length ? (
+              <select value={selectedContact?.id ?? ""} onChange={(event) => setContactId(event.target.value)} className="h-10 w-full rounded-md border bg-white px-3 text-sm">
+                {contacts.map((item) => <option key={item.id} value={item.id}>{item.name}{item.role ? ` · ${item.role}` : ""}{item.email ? ` · ${item.email}` : ""}</option>)}
+              </select>
+            ) : <p className="rounded-md border border-dashed p-2 text-xs text-slate-500">Este cliente no tiene contactos. Agréguelos desde Clientes → Editar.</p>}
+          </div>
+        )}
         <div className="rounded-xl border bg-slate-50 p-4">
           <div className="mb-3 flex flex-col gap-2 sm:flex-row">
             <select
@@ -2787,6 +2843,20 @@ function QuoteDialog({
             <Button type="button" variant="outline" onClick={addManualLine}>
               <Plus /> Partida manual
             </Button>
+          </div>
+          <div className="mb-3 flex flex-wrap items-end gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+            <div className="space-y-1">
+              <Label className="text-xs">Precio de venta automático</Label>
+              <select value={autoMode} onChange={(event) => setAutoMode(event.target.value === "margin" ? "margin" : "markup")} className="h-9 rounded-md border bg-white px-2 text-sm" aria-label="Tipo de cálculo automático">
+                <option value="markup">Recargo sobre el costo</option>
+                <option value="margin">Margen sobre la venta</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Porcentaje</Label>
+              <Input type="number" min="0" max="99" step="0.1" value={autoPercent} onChange={(event) => setAutoPercent(Math.min(99, Math.max(0, Number(event.target.value) || 0)))} className="h-9 w-24 bg-white" aria-label="Porcentaje de cálculo automático" />
+            </div>
+            <p className="min-w-48 flex-1 text-xs text-emerald-900">Se aplica a todas las partidas en modo «Auto». Ingrese solo el costo y el precio se calcula. Puede pasar una partida a «Manual» para fijar su precio.</p>
           </div>
           {lines.length ? (
             <Table className="quote-lines-table min-w-[1020px] table-fixed">
@@ -2836,10 +2906,13 @@ function QuoteDialog({
                       <Input type="number" min="0" step="0.01" value={line.unitCost} onChange={(event) => updateLine(index, { unitCost: Number(event.target.value) })} className="w-full min-w-0 bg-white" aria-label={`Costo unitario de partida ${index + 1}`} />
                     </TableCell>
                     <TableCell data-label="Venta neta">
-                      <Input type="number" min="0" step="0.01" value={line.unitPrice} onChange={(event) => updateLine(index, { unitPrice: Number(event.target.value) })} className="w-full min-w-0 bg-white" aria-label={`Precio unitario de partida ${index + 1}`} />
+                      <div className="flex items-center gap-1">
+                        <Input type="number" min="0" step="0.01" value={pricedLines[index].unitPrice} readOnly={Boolean(line.autoPrice)} onChange={(event) => updateLine(index, { unitPrice: Number(event.target.value) })} className={`w-full min-w-0 ${line.autoPrice ? "bg-emerald-50" : "bg-white"}`} aria-label={`Precio unitario de partida ${index + 1}`} />
+                        <Button type="button" variant={line.autoPrice ? "secondary" : "outline"} size="xs" onClick={() => updateLine(index, line.autoPrice ? { autoPrice: false, unitPrice: pricedLines[index].unitPrice } : { autoPrice: true })} aria-pressed={Boolean(line.autoPrice)} aria-label={line.autoPrice ? `Partida ${index + 1} en precio automático; pasar a manual` : `Partida ${index + 1} en precio manual; pasar a automático`}>{line.autoPrice ? "Auto" : "Manual"}</Button>
+                      </div>
                     </TableCell>
                     <TableCell data-label="Subtotal" className="text-right font-medium">
-                      {money(line.quantity * line.unitPrice, quoteCurrency)}
+                      {money(pricedLines[index].quantity * pricedLines[index].unitPrice, quoteCurrency)}
                     </TableCell>
                     <TableCell data-label="Acciones">
                       <div className="flex justify-end gap-1">

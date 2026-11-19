@@ -28,13 +28,12 @@ export function buildSupplierInquiryPdf(input: { company: CompanyData; number: s
   l.paragraph("Solicitamos precio unitario neto, moneda, impuestos, disponibilidad, plazo de entrega, despacho, garantía y vigencia de su oferta.");
   l.paragraph("Documento para solicitar una oferta. No constituye una orden de compra."); l.gap();
   input.rows.forEach((item, index) => {
-    l.ensure(95);
+    l.ensure(80);
     l.paragraph(`${index + 1}. ${item.code ? item.code + " - " : ""}${item.description}`, 8.5, true);
     l.paragraph(`Cantidad: ${item.quantity} ${item.unit}`);
     if (item.brand) l.paragraph(`Marca / modelo: ${item.brand}`);
     if (item.specification) l.paragraph(`Especificación: ${item.specification}`);
     l.paragraph(`Lista(s): ${item.lists.join(" / ")}`);
-    l.paragraph("Precio unitario: __________________  Plazo: __________________");
     l.gap();
   });
   return l.bytes();

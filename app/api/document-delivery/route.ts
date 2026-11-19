@@ -1,3 +1,4 @@
+import { readQuoteContact } from "@/lib/client-contacts";
 import { env } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -27,7 +28,8 @@ export async function GET(request: Request) {
     if (!quote?.locked) return Response.json({ error: "La versión comercial debe estar congelada." }, { status: 409 });
     const [client] = quote.clientPublicId ? await db.select().from(clients).where(and(eq(clients.ownerEmail, session.ownerEmail), eq(clients.publicId, quote.clientPublicId))).limit(1) : [];
     const email = emailEnvironment();
-    return Response.json({ configured: Boolean(email.EMAIL && z.string().email().safeParse(email.EMAIL_FROM).success), to: client?.email || "", phone: client?.phone || "", subject: `Cotización ${quote.number} · ${quote.project}`, body: `Estimado/a ${client?.contactName || quote.clientName}:\n\nAdjuntamos la cotización ${quote.number} para ${quote.project}. Quedamos atentos a sus comentarios.\n\nSaludos cordiales.`, quoteNumber: quote.number }, { headers: { "Cache-Control": "private, no-store" } });
+    const contact = readQuoteContact(quote.payloadJson);
+    return Response.json({ configured: Boolean(email.EMAIL && z.string().email().safeParse(email.EMAIL_FROM).success), to: contact?.email || client?.email || "", phone: contact?.phone || client?.phone || "", subject: `Cotización ${quote.number} · ${quote.project}`, body: `Estimado/a ${contact?.name || client?.contactName || quote.clientName}:\n\nAdjuntamos la cotización ${quote.number} para ${quote.project}. Quedamos atentos a sus comentarios.\n\nSaludos cordiales.`, quoteNumber: quote.number }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const auth = authorizationResponse(error); if (auth) return auth;
     return Response.json({ error: "No fue posible preparar el envío." }, { status: 400 });

@@ -38,12 +38,12 @@ test("connects client editing across UI, API, audit and offline sync", async () 
 
 test("keeps quote line focus stable and contains its responsive table", async () => {
   const app = await readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8");
-  assert.match(app, /type QuoteLineDraft = QuoteLine & \{ rowId: string \}/);
+  assert.match(app, /type QuoteLineDraft = QuoteLine & \{ rowId: string; autoPrice\?: boolean \}/);
   assert.match(app, /<TableRow key=\{line\.rowId\}>/);
   assert.doesNotMatch(app, /key=\{`\$\{line\.name\}-\$\{index\}`\}/);
   assert.match(app, /min-w-\[1020px\] table-fixed/);
   assert.match(app, /overflow-x-hidden overflow-y-auto sm:max-w-6xl/);
-  assert.match(app, /items: lines\.map/);
+  assert.match(app, /items: pricedLines\.map/);
   assert.match(app, /duplicateLine/);
   assert.match(app, /moveLine/);
 });

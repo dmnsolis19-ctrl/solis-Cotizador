@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { quoteItems, quotes } from "@/db/schema";
 import { writeAuditEvent } from "@/lib/audit";
 import { authorizationResponse, requirePermission } from "@/lib/auth";
+import { quoteContactSchema, readQuoteContact } from "@/lib/client-contacts";
 import { calculateQuote } from "@/lib/pricing";
 import { composeQuoteLines, materialGroupsSchema, readMaterialGroups } from "@/lib/material-groups";
 import { documentScope, reserveDocumentSequence } from "@/lib/sequences";
@@ -31,6 +32,9 @@ const quoteSchema = z.object({
   technicalValidation: z.string().trim().max(4000).default(""),
   scopeExclusions: z.string().trim().max(4000).default(""),
   materialGroups: materialGroupsSchema.default([]),
+  contact: quoteContactSchema.optional(),
+  autoPricingMode: z.enum(["markup", "margin"]).default("markup"),
+  autoPricingPercent: z.coerce.number().min(0).max(99).default(25),
   items: z.array(z.object({
     sourceBundleId: z.string().uuid().optional(),
     sourceCatalogItemPublicId: z.string().uuid().optional(),
@@ -40,6 +44,7 @@ const quoteSchema = z.object({
     unit: z.string().trim().min(1).max(40),
     unitCost: z.coerce.number().min(0).max(1_000_000_000_000),
     unitPrice: z.coerce.number().min(0).max(1_000_000_000_000),
+    autoPrice: z.boolean().default(false),
   })).max(500),
 });
 
@@ -87,6 +92,7 @@ export async function GET(request: Request) {
     try { payload = JSON.parse(quote.payloadJson || "{}"); } catch { /* Conserva los datos normalizados. */ }
     return Response.json({
       quote,
+      contact: readQuoteContact(quote.payloadJson) ?? null,
       items: items.map((item) => ({
         name: item.name,
         detail: item.detail,
@@ -110,6 +116,8 @@ export async function GET(request: Request) {
         notes: String(payload.notes ?? ""),
         technicalValidation: String(payload.technicalValidation ?? payload.technical_validation ?? ""),
         scopeExclusions: String(payload.scopeExclusions ?? ""),
+        autoPricingMode: payload.autoPricingMode === "margin" ? "margin" : "markup",
+        autoPricingPercent: Number(payload.autoPricingPercent ?? 25),
       },
     });
   } catch (error) {
