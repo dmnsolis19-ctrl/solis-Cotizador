@@ -26,7 +26,8 @@ test("connects client editing across UI, API, audit and offline sync", async () 
     readFile(new URL("../app/api/sync/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/sync-contract.ts", import.meta.url), "utf8"),
   ]);
-  const app = appMain + tables;
+  const dialogs = await readFile(new URL("../components/record-dialogs.tsx", import.meta.url), "utf8");
+  const app = appMain + tables + dialogs;
   assert.match(app, /client\s*\?\s*"client\.update"\s*:\s*"client\.create"/);
   assert.match(app, /<PenLine \/> Editar/);
   assert.match(app, /expectedUpdatedAt/);
