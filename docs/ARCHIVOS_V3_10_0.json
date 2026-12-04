@@ -219,8 +219,8 @@
     },
     {
       "path": "app/cotizador-app.tsx",
-      "bytes": 83809,
-      "sha256": "8eb9038e8196705b298633aa37cd9550d46f4a0df536351f4f27d99ffed8f6dc"
+      "bytes": 48089,
+      "sha256": "98bacd0481e7880da09501efd3e8bd92508e76afc18a860e3b8a4134dded84d7"
     },
     {
       "path": "app/globals.css",
@@ -324,8 +324,8 @@
     },
     {
       "path": "components/offer-compare.tsx",
-      "bytes": 4860,
-      "sha256": "19da5d6b8cfea60ab97c04367f30121c643ccd4124feee96129f370451d4849e"
+      "bytes": 6836,
+      "sha256": "950335439e4f36644102020c0d093a3c67cd8f1d583c1ea2a3efdbc0fd04f52f"
     },
     {
       "path": "components/operations-overview.tsx",
@@ -348,9 +348,14 @@
       "sha256": "0c14f4b1ca20f6d4b3452bc740f1631b7d9633b6480112af34dbe09b59e4ef66"
     },
     {
+      "path": "components/quote-dialog.tsx",
+      "bytes": 36642,
+      "sha256": "baf7dd3c084e91a0aeb8a096d62a0ba7bfb8e9504a3e9d8205c63cd361aea98f"
+    },
+    {
       "path": "components/quote-materials-panel.tsx",
-      "bytes": 10367,
-      "sha256": "58243a978e9bcc5233b8bef639e8aa4f24a19bf0ec0d2c6c982b3a2210889f90"
+      "bytes": 10397,
+      "sha256": "35d515d639f5ac4ae9a52a0d1c9ed489e1c154a25c5882168e8bfe93cc659cc1"
     },
     {
       "path": "components/quote-template-controls.tsx",
@@ -724,8 +729,8 @@
     },
     {
       "path": "docs/ACTUALIZACION_V3_10_0.md",
-      "bytes": 3992,
-      "sha256": "1e0fdeb6ee52eeb8f8318d9c00b423709b57da1f1e6097aa0ccf9c3ffed0706a"
+      "bytes": 4186,
+      "sha256": "a1a2f31b04c632bf2e775b82f485236a44280ed96aef69bf12f7f44d4a0006e5"
     },
     {
       "path": "docs/ACTUALIZACION_V3_4.md",
@@ -1524,8 +1529,8 @@
     },
     {
       "path": "tests/clients.test.mjs",
-      "bytes": 2766,
-      "sha256": "eb7d9c0221abd1501b99cc589d1f8db2bc551d8ce9a1c4fed2b5380352392744"
+      "bytes": 2772,
+      "sha256": "d7c646d4851793370e275e712dfe7c7b9fa45be1727f62fb3837fec58c126f56"
     },
     {
       "path": "tests/commercial-overview.test.mjs",
@@ -1539,8 +1544,8 @@
     },
     {
       "path": "tests/contacts-templates.test.mjs",
-      "bytes": 17451,
-      "sha256": "2f5cba12105d45d027e414248357c32f35f632aff9aeb29fa12c571eb4ba733c"
+      "bytes": 17943,
+      "sha256": "de7535677efd10eb614d65e6ef82eb06e6b01ac8b010bd159dba68bbd0e91125"
     },
     {
       "path": "tests/dependency-lock.test.mjs",
@@ -1599,8 +1604,8 @@
     },
     {
       "path": "tests/operational-hardening.test.mjs",
-      "bytes": 2069,
-      "sha256": "7c7d7c9be5c4ba00f6d8f027007117374cb95a6fa79a72468a63e0bfb82e63d4"
+      "bytes": 2154,
+      "sha256": "d35e2f4ae1fefc6991f6ce26ed5007560a5a0adec3dfd4af7bdfafc1f04d32bb"
     },
     {
       "path": "tests/order-execution.test.mjs",

@@ -40,7 +40,7 @@ test("connects client editing across UI, API, audit and offline sync", async () 
 });
 
 test("keeps quote line focus stable and contains its responsive table", async () => {
-  const app = await readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8");
+  const app = await readFile(new URL("../components/quote-dialog.tsx", import.meta.url), "utf8");
   assert.match(app, /type QuoteLineDraft = QuoteLine & \{ rowId: string \}/);
   assert.match(app, /<TableRow key=\{line\.rowId\}>/);
   assert.doesNotMatch(app, /key=\{`\$\{line\.name\}-\$\{index\}`\}/);
