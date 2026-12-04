@@ -1,0 +1,45 @@
+"use client";
+
+import { useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { bestOffer, cheapestByRow, rowKey, summarizeOffers, type Offer } from "@/lib/offer-compare";
+import type { SupplierMaterial } from "@/lib/material-groups";
+
+const fmt = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 2 });
+const blank = (): Offer => ({ id: crypto.randomUUID(), supplier: "", prices: {}, dispatch: "" });
+
+// Se monta solo al abrirse. Los precios viven en memoria: son un borrador de trabajo y
+// solo el resumen se registra en el historial de la cotización.
+export function OfferCompare({ rows, suppliers, onRecord }: { rows: SupplierMaterial[]; suppliers: string[]; onRecord: (detail: string) => void }) {
+  const [offers, setOffers] = useState<Offer[]>(() => [{ ...blank(), supplier: suppliers[0] || "" }, blank()]);
+  const items = rows.map((row) => ({ row, key: rowKey(row), quantity: row.quantity }));
+  const summaries = summarizeOffers(items, offers);
+  const best = bestOffer(summaries);
+  const cheapest = cheapestByRow(items, offers);
+  const patch = (id: string, fields: Partial<Offer>) => setOffers((list) => list.map((o) => o.id === id ? { ...o, ...fields } : o));
+  const price = (id: string, key: string, value: string) => setOffers((list) => list.map((o) => o.id === id ? { ...o, prices: { ...o.prices, [key]: value } } : o));
+  const record = () => onRecord(`Comparación de ofertas · ${summaries.map((s) => `${s.supplier}: ${s.complete ? fmt(s.total) : `incompleta (${s.priced}/${items.length})`}`).join(" · ")}${best ? ` · Mejor: ${best.supplier}` : ""}`);
+  if (!rows.length) return <p className="text-xs text-slate-500">Seleccione al menos una lista para comparar ofertas.</p>;
+  return <div className="space-y-3">
+    <p className="text-xs text-slate-600">Anote el precio neto por unidad que cotizó cada proveedor. El total suma cantidad × precio más el despacho; el mejor total solo considera ofertas con todos los artículos.</p>
+    <div className="overflow-x-auto rounded-lg border bg-white" tabIndex={0} role="region" aria-label="Comparación de ofertas">
+      <table className="w-full min-w-[520px] text-left text-xs">
+        <thead><tr><th className="p-2">Artículo</th><th className="p-2">Cant.</th>{offers.map((o) => <th key={o.id} className="min-w-32 p-2">
+          <Input aria-label="Proveedor" list="offer-suppliers" placeholder="Proveedor" maxLength={80} value={o.supplier} onChange={(e) => patch(o.id, { supplier: e.target.value })} />
+          {offers.length > 2 && <button type="button" className="mt-1 inline-flex items-center gap-1 text-slate-500 hover:text-red-700" onClick={() => setOffers((list) => list.filter((x) => x.id !== o.id))}><Trash2 className="size-3" />Quitar</button>}
+        </th>)}</tr></thead>
+        <tbody>
+          {items.map(({ row, key, quantity }) => <tr key={key} className="border-t"><td className="p-2">{row.description}</td><td className="whitespace-nowrap p-2">{fmt(quantity)} {row.unit}</td>
+            {offers.map((o) => <td key={o.id} className={`p-2 ${cheapest[key] === o.id && offers.length > 1 ? "bg-emerald-50" : ""}`}><Input aria-label={`Precio de ${row.description}`} type="number" inputMode="decimal" min="0" step="any" value={o.prices[key] ?? ""} onChange={(e) => price(o.id, key, e.target.value)} /></td>)}</tr>)}
+          <tr className="border-t"><td className="p-2 font-medium" colSpan={2}>Despacho neto</td>{offers.map((o) => <td key={o.id} className="p-2"><Input aria-label="Despacho neto" type="number" inputMode="decimal" min="0" step="any" value={o.dispatch} onChange={(e) => patch(o.id, { dispatch: e.target.value })} /></td>)}</tr>
+          <tr className="border-t bg-slate-50 font-bold"><td className="p-2" colSpan={2}>Total neto</td>{summaries.map((s) => <td key={s.id} className={`p-2 ${best?.id === s.id ? "text-emerald-700" : ""}`}>{fmt(s.total)}<div className="font-normal text-slate-500">{s.complete ? (best?.id === s.id ? "Mejor oferta" : "Completa") : `Faltan ${s.missing} precios`}</div></td>)}</tr>
+        </tbody>
+      </table>
+    </div>
+    <datalist id="offer-suppliers">{suppliers.map((name) => <option key={name} value={name} />)}</datalist>
+    <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={offers.length >= 6} onClick={() => setOffers((list) => [...list, blank()])}><Plus />Agregar proveedor</Button><Button type="button" size="sm" disabled={!summaries.some((s) => s.priced)} onClick={record}>Registrar comparación en el historial</Button></div>
+    <p className="text-xs text-slate-500">El menor precio no decide por usted: revise plazos, vigencia y condiciones. Los precios no se guardan; solo el resumen queda en el historial.</p>
+  </div>;
+}

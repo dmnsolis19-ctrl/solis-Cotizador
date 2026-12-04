@@ -10,6 +10,7 @@ import { mailtoUrl, whatsappUrl } from "@/lib/sharing";
 import { cachedApi, listOperations } from "@/lib/offline-queue";
 import { buildSupplierInquiryPdf } from "@/lib/pdf-documents";
 import { businessDate } from "@/lib/dates";
+import { OfferCompare } from "@/components/offer-compare";
 
 export function QuoteMaterialsPanel({ quotePublicId, quoteNumber, project, company }: { quotePublicId: string; quoteNumber: string; project: string; company: Record<string, unknown> }) {
   const [groups, setGroups] = useState<MaterialGroup[]>([]);
@@ -54,9 +55,9 @@ export function QuoteMaterialsPanel({ quotePublicId, quoteNumber, project, compa
   const inline = listText.length > 0 && listText.length <= 1400;
   const message = `Hola, solicitamos su cotización de los siguientes materiales para el proyecto ${currentProject} (ref. ${quoteNumber}):\n\n${inline ? listText : "Se adjunta el listado de materiales."}\n\nFavor indicar precio unitario neto, moneda, impuestos, disponibilidad, plazo, despacho y vigencia. Gracias.`;
   // Best effort: a failed history entry must never block sending the request.
-  const log = (channel: string) => {
+  const log = (channel: string, raw = false) => {
     if (!navigator.onLine) return;
-    const detail = `${channel} · ${supplierName.trim() || "proveedor sin nombre"} · ${rows.length} ${rows.length === 1 ? "artículo" : "artículos"}`;
+    const detail = raw ? channel.slice(0, 1900) : `${channel} · ${supplierName.trim() || "proveedor sin nombre"} · ${rows.length} ${rows.length === 1 ? "artículo" : "artículos"}`;
     void fetch("/api/quote-flow", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "supplier_request", quotePublicId, detail }) }).catch(() => undefined);
   };
   const copyList = async () => {
@@ -84,6 +85,7 @@ export function QuoteMaterialsPanel({ quotePublicId, quoteNumber, project, compa
       <Input aria-label="WhatsApp del proveedor" placeholder="WhatsApp con código de país" type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} />
       <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={!selected.length} onClick={() => { try { window.location.href = mailtoUrl(email, `Solicitud de precios · ${quoteNumber}`, message); log("Correo preparado"); } catch (reason) { toast.error((reason as Error).message); } }}><Mail />Preparar correo</Button><Button size="sm" variant="outline" disabled={!selected.length} onClick={() => { try { window.open(whatsappUrl(phone, message), "_blank", "noopener,noreferrer"); log("WhatsApp abierto"); } catch (reason) { toast.error((reason as Error).message); } }}><MessageCircle />WhatsApp</Button><Button size="sm" variant="outline" disabled={!selected.length || preparing} onClick={sharedPdf ? share : prepare}>{preparing ? <Loader2 className="animate-spin" /> : <Share2 />}{sharedPdf ? "Compartir PDF" : "Preparar PDF para compartir"}</Button></div>
       <p className="text-xs text-slate-500">El correo y WhatsApp se abren con texto preparado. Adjunte el archivo descargado antes de enviarlo. Compartir archivos depende del dispositivo; abrir un chat no confirma el envío.</p>
+      <details className="rounded-lg border bg-white p-3"><summary className="cursor-pointer text-xs font-semibold">Comparar ofertas recibidas</summary><div className="mt-3"><OfferCompare rows={rows} suppliers={supplierName.trim() ? [supplierName.trim()] : []} onRecord={(detail) => { log(detail, true); toast.success("Comparación registrada en el historial."); }} /></div></details>
     </>}
   </div>;
 }

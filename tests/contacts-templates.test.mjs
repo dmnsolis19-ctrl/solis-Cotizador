@@ -190,3 +190,20 @@ test("follow-up reminders, saved views and inactive contacts behave", async () =
   assert.equal(contactOfQuote("{}"), null);
   assert.equal(contactOfQuote("no json"), null);
 });
+
+test("offer comparison totals ignore incomplete offers when picking the best", async () => {
+  const { summarizeOffers, bestOffer, cheapestByRow } = await load("/lib/offer-compare.ts");
+  const rows = [{ key: "a", quantity: 2 }, { key: "b", quantity: 10 }];
+  const offers = [
+    { id: "1", supplier: "Barato parcial", prices: { a: "1" }, dispatch: "" },
+    { id: "2", supplier: "Completo", prices: { a: "100", b: "5,5" }, dispatch: "1000" },
+    { id: "3", supplier: "Caro", prices: { a: "150", b: "120" }, dispatch: "0" },
+  ];
+  const sums = summarizeOffers(rows, offers);
+  assert.equal(sums[1].total, 1255);
+  assert.equal(sums[0].complete, false);
+  assert.equal(sums[0].missing, 1);
+  assert.equal(bestOffer(sums).id, "2");
+  assert.deepEqual(cheapestByRow(rows, offers), { a: "1", b: "2" });
+  assert.equal(bestOffer(summarizeOffers(rows, [offers[0]])), null);
+});
