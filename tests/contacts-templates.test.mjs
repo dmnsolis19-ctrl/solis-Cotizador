@@ -207,3 +207,10 @@ test("offer comparison totals ignore incomplete offers when picking the best", a
   assert.deepEqual(cheapestByRow(rows, offers), { a: "1", b: "2" });
   assert.equal(bestOffer(summarizeOffers(rows, [offers[0]])), null);
 });
+
+test("offer comparison keeps drafts per quote on the device and can copy the winning order", async () => {
+  const src = await readFile(new URL("../components/offer-compare.tsx", import.meta.url), "utf8");
+  assert.match(src, /solis\.offers\.v1\./);
+  assert.match(src, /Copiar pedido a la mejor oferta/);
+  assert.match(await readFile(new URL("../components/quote-materials-panel.tsx", import.meta.url), "utf8"), /quotePublicId=\{quotePublicId\}/);
+});
