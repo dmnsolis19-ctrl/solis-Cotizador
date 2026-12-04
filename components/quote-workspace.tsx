@@ -7,14 +7,16 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { downloadFile } from '@/components/catalog-import-panel';
 import { commercialOverview, commercialQuotesCsv, EMPTY_QUOTE_FILTERS, filterCommercialQuotes, followupMessage, quoteValidity, validityLabel, type CommercialQuote, type QuoteFilters } from '@/lib/commercial-overview';
 import { mailtoUrl, whatsappUrl } from '@/lib/sharing';
+import { contactOfQuote } from '@/lib/client-contacts';
+import { SavedViewsBar } from '@/components/saved-views-bar';
 
 type WorkspaceQuote = CommercialQuote & { locked: boolean; marginPercent: string };
 type Contact = { publicId: string; name: string; contactName: string; email: string; phone: string };
 const money = (value: string, currency: string) => Number.isFinite(Number(value)) ? `${Number(value).toLocaleString('es-CL', { maximumFractionDigits: currency === 'CLP' ? 0 : 4 })} ${currency}` : 'Importe por revisar';
 const control = 'mt-1 block min-h-11 w-full min-w-0 rounded-lg border bg-white px-3 text-sm';
 
-export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, query, online, onClearSearch, onManage, onEdit, onDelete }: {
-  quotes: T[]; clients: Contact[]; query: string; online: boolean; onClearSearch(): void; onManage?: (quote: T) => void; onEdit?: (quote: T) => void; onDelete?: (quote: T) => void;
+export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, query, online, onClearSearch, onManage, onEdit, onDelete, onDuplicate, onFollowupLogged }: {
+  quotes: T[]; clients: Contact[]; query: string; online: boolean; onClearSearch(): void; onManage?: (quote: T) => void; onEdit?: (quote: T) => void; onDelete?: (quote: T) => void; onDuplicate?: (quote: T) => void; onFollowupLogged?: () => void;
 }) {
   const [filters, setFilters] = useState<QuoteFilters>({ ...EMPTY_QUOTE_FILTERS });
   const [selected, setSelected] = useState<T | null>(null), [message, setMessage] = useState('');
@@ -27,14 +29,29 @@ export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, quer
   const invalidRange = !!filters.from && !!filters.to && filters.from > filters.to;
   const update = (patch: Partial<QuoteFilters>) => setFilters(current => ({ ...current, ...patch, ...('currency' in patch && !patch.currency && current.sort === 'amount' ? { sort: 'recent' } : {}) }));
   const reset = () => { setFilters({ ...EMPTY_QUOTE_FILTERS }); onClearSearch(); };
-  const beginFollowup = (quote: T) => { const contact = clients.find(client => client.publicId === quote.clientPublicId); setSelected(quote); setMessage(followupMessage(quote, contact?.contactName)); };
+  const beginFollowup = (quote: T) => { const client = clients.find(item => item.publicId === quote.clientPublicId), chosen = contactOfQuote(quote.payloadJson); setSelected(quote); setMessage(followupMessage(quote, chosen?.contactName || client?.contactName)); };
   const actions = (quote: T) => <div className="flex flex-wrap gap-2">
     {onEdit && !quote.locked && quote.status === 'Borrador' && <Button size="sm" variant="outline" onClick={() => onEdit(quote)}>Editar</Button>}
     {onDelete && !quote.locked && quote.status === 'Borrador' && <Button size="sm" variant="ghost" className="text-red-700" onClick={() => onDelete(quote)}>Eliminar</Button>}
     {onManage && <Button size="sm" variant="outline" onClick={() => onManage(quote)}>Gestionar</Button>}
+    {onDuplicate && <Button size="sm" variant="ghost" onClick={() => onDuplicate(quote)}>Duplicar</Button>}
     {quote.status === 'Enviada' && <Button size="sm" variant="outline" onClick={() => beginFollowup(quote)}>Seguimiento</Button>}
   </div>;
-  const contact = selected ? clients.find(client => client.publicId === selected.clientPublicId) : undefined;
+  const clientRecord = selected ? clients.find(client => client.publicId === selected.clientPublicId) : undefined;
+  // The person the offer was addressed to wins over the company's main contact.
+  const chosen = selected ? contactOfQuote(selected.payloadJson) : null;
+  const contact = clientRecord && { ...clientRecord, contactName: chosen?.contactName || clientRecord.contactName, email: chosen?.contactEmail || clientRecord.email, phone: chosen?.contactPhone || clientRecord.phone };
+  const [logging, setLogging] = useState(false);
+  const logFollowup = async () => {
+    if (!selected || logging) return;
+    setLogging(true);
+    try {
+      const response = await fetch('/api/quote-flow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'followup', quotePublicId: selected.publicId, detail: `Seguimiento a ${contact?.contactName || selected.clientName}.` }) });
+      const body = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(body.error || 'No fue posible registrar el seguimiento.');
+      toast.success('Seguimiento registrado. Se sugerirá otro en 7 días.'); onFollowupLogged?.(); setSelected(null);
+    } catch (reason) { toast.error(reason instanceof Error ? reason.message : 'No fue posible registrar el seguimiento.'); } finally { setLogging(false); }
+  };
   let emailLink = '', phoneLink = '';
   if (contact && selected) {
     try { emailLink = mailtoUrl(contact.email.trim(), `Consulta sobre cotización ${selected.number}`, message); } catch { /* Show the missing-contact guidance below. */ }
@@ -47,6 +64,7 @@ export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, quer
     <div className="flex flex-wrap gap-2" aria-label="Estados de cotizaciones">
       {[['', 'Todas'], ['Borrador', 'Borradores'], ['Enviada', 'Enviadas'], ['Aprobada', 'Aprobadas']].map(([status, label]) => <Button key={status} variant={filters.status === status ? 'default' : 'outline'} aria-pressed={filters.status === status} onClick={() => update({ status, validity: '' })}>{label} · {statusSource.filter(quote => !status || quote.status === status).length}</Button>)}
     </div>
+    <SavedViewsBar filters={filters} active={activeFilters > 0} onApply={next => setFilters({ ...next })} />
     <details className="rounded-xl border bg-white p-4">
       <summary className="cursor-pointer text-sm font-semibold">Filtrar y ordenar {activeFilters ? `· ${activeFilters} filtros activos` : ''}</summary>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -77,8 +95,8 @@ export function QuoteWorkspace<T extends WorkspaceQuote>({ quotes, clients, quer
       <div className="hidden overflow-x-auto rounded-xl border bg-white xl:block" tabIndex={0} role="region" aria-label="Listado de cotizaciones"><table className="w-full text-left text-sm"><thead className="bg-slate-50 text-xs text-slate-600"><tr>{['Cotización', 'Cliente / proyecto', 'Estado / vigencia', 'Margen', 'Total', 'Acciones'].map(title => <th key={title} scope="col" className="p-3">{title}</th>)}</tr></thead><tbody>{rows.map(quote => { const validity = quoteValidity(quote); return <tr key={quote.publicId} className="border-t"><td className="p-3"><strong>{quote.number}</strong><p className="text-xs text-slate-500">{quote.issueDate} · R{quote.revision}</p></td><td className="max-w-80 break-words p-3"><p className="font-medium">{quote.clientName}</p><p className="text-xs text-slate-600">{quote.project}</p></td><td className="p-3"><span className="text-xs font-semibold">{quote.status}</span>{validity.state !== 'not_applicable' && <p className={validity.state === 'expired' ? 'mt-1 text-xs text-red-700' : 'mt-1 text-xs text-slate-600'}>{validityLabel(validity)}{validity.expiresOn && <span className="block">{validity.expiresOn}</span>}</p>}</td><td className="p-3 text-right">{Number(quote.marginPercent).toFixed(1)}%</td><td className="whitespace-nowrap p-3 text-right font-semibold">{money(quote.total, quote.currency)}</td><td className="p-3">{actions(quote)}</td></tr>; })}</tbody></table></div>
     </>}
     <Dialog open={!!selected} onOpenChange={open => { if (!open) setSelected(null); }}><DialogContent className="sm:max-w-xl"><DialogHeader><DialogTitle>Preparar seguimiento · {selected?.number}</DialogTitle><DialogDescription>Revisa el mensaje y envíalo desde tu aplicación de correo o WhatsApp. Adjunta el PDF por separado si lo necesitas.</DialogDescription></DialogHeader>
-      <div className="space-y-3"><p className="break-words text-sm"><strong>{contact?.name || selected?.clientName}</strong><br />{contact?.email || 'Sin correo en la ficha'} · {contact?.phone || 'Sin teléfono en la ficha'}</p><label className="block text-sm">Mensaje<Textarea aria-label="Mensaje de seguimiento" value={message} onChange={e => setMessage(e.target.value)} rows={7} maxLength={4000} /></label>
-        <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(message); toast.success('Mensaje copiado.'); } catch { toast.error('Seleccione el texto y cópielo desde el campo del mensaje.'); } }}>Copiar mensaje</Button>{emailLink && <Button asChild variant="outline"><a href={emailLink}>Preparar correo</a></Button>}{phoneLink && online && <Button asChild><a href={phoneLink} target="_blank" rel="noreferrer">Abrir WhatsApp</a></Button>}</div>
+      <div className="space-y-3"><p className="break-words text-sm"><strong>{contact?.name || selected?.clientName}</strong>{contact?.contactName ? <span> · Atención: {contact.contactName}</span> : null}<br />{contact?.email || 'Sin correo en la ficha'} · {contact?.phone || 'Sin teléfono en la ficha'}</p><label className="block text-sm">Mensaje<Textarea aria-label="Mensaje de seguimiento" value={message} onChange={e => setMessage(e.target.value)} rows={7} maxLength={4000} /></label>
+        <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(message); toast.success('Mensaje copiado.'); } catch { toast.error('Seleccione el texto y cópielo desde el campo del mensaje.'); } }}>Copiar mensaje</Button>{emailLink && <Button asChild variant="outline"><a href={emailLink}>Preparar correo</a></Button>}{phoneLink && online && <Button asChild><a href={phoneLink} target="_blank" rel="noreferrer">Abrir WhatsApp</a></Button>}{online && <Button variant="secondary" disabled={logging} onClick={() => void logFollowup()}>Marcar seguimiento realizado</Button>}</div>
         {(!emailLink || !phoneLink) && <p className="text-xs text-slate-500">Para habilitar los canales, complete el correo y un teléfono internacional (por ejemplo +56 9…) en Clientes. El contacto debe estar vinculado a esta cotización.</p>}
         {!online && <p className="text-xs text-amber-800">WhatsApp requiere conexión. Puede revisar o copiar el mensaje ahora.</p>}
       </div>

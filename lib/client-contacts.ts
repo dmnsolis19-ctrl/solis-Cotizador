@@ -9,6 +9,8 @@ export const clientContactSchema = z.object({
   role: z.string().trim().max(120).default(""),
   email: z.string().trim().max(254).refine((value) => !value || z.string().email().safeParse(value).success, "El correo del contacto no es válido.").default(""),
   phone: z.string().trim().max(60).default(""),
+  // A person who left the company is switched off, not deleted: old quotes keep their name.
+  active: z.boolean().default(true),
 });
 export const clientContactsSchema = z.array(clientContactSchema).max(25);
 export type ClientContact = z.infer<typeof clientContactSchema>;
@@ -29,8 +31,8 @@ type ClientLike = { contactName?: string; email?: string; phone?: string; contac
 export function allClientContacts(client: ClientLike | undefined): ClientContact[] {
   if (!client) return [];
   const list: ClientContact[] = [];
-  if (client.contactName?.trim()) list.push({ id: PRIMARY_CONTACT_ID, name: client.contactName.trim(), role: "", email: client.email || "", phone: client.phone || "" });
-  for (const contact of client.contacts || []) list.push(contact);
+  if (client.contactName?.trim()) list.push({ id: PRIMARY_CONTACT_ID, name: client.contactName.trim(), role: "", email: client.email || "", phone: client.phone || "", active: true });
+  for (const contact of client.contacts || []) if (contact.active !== false) list.push(contact);
   return list;
 }
 
@@ -42,6 +44,14 @@ export function quoteContactFromPayload(payload: Record<string, unknown>): Quote
     contactId: String(payload.contactId ?? ""), contactName: String(payload.contactName ?? ""), contactRole: String(payload.contactRole ?? ""),
     contactEmail: String(payload.contactEmail ?? ""), contactPhone: String(payload.contactPhone ?? ""),
   };
+}
+
+// Who a quote was addressed to, for follow-ups: the chosen person, or nobody.
+export function contactOfQuote(payloadJson: string | undefined): QuoteContact | null {
+  try {
+    const contact = quoteContactFromPayload(JSON.parse(payloadJson || "{}"));
+    return contact.contactName ? contact : null;
+  } catch { return null; }
 }
 
 // The contact chosen for a quote is a snapshot: later edits of the client never

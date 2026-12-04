@@ -160,3 +160,33 @@ test("the discard guard tracks edits in a ref so the first keystroke is never sw
   assert.doesNotMatch(app, /onInputCapture=\{\(\) => setTouched/);
   assert.match(app, /¿Descartar los cambios de esta cotización\?/);
 });
+
+test("follow-up reminders, saved views and inactive contacts behave", async () => {
+  const { followupDue } = await load("/lib/commercial-overview.ts");
+  const { parseSavedViews, addSavedView, removeSavedView, MAX_SAVED_VIEWS } = await load("/lib/saved-views.ts");
+  const { allClientContacts, contactOfQuote } = await load("/lib/client-contacts.ts");
+  const q = (publicId, issueDate, status = "Enviada") => ({ publicId, rootPublicId: publicId, number: publicId, revision: 1, clientPublicId: "c", clientName: "X", project: "P", issueDate, status, currency: "CLP", netSubtotal: "1", total: "1", updatedAt: issueDate });
+  const quotes = [q("A", "2026-01-01"), q("B", "2026-01-08"), q("C", "2026-01-01", "Borrador")];
+  const due = followupDue(quotes, [], 7, "2026-01-10");
+  assert.deepEqual(due.map((d) => d.quote.publicId), ["A"]);
+  const logged = followupDue(quotes, [{ quotePublicId: "A", eventType: "SEGUIMIENTO_REALIZADO", createdAt: "2026-01-09T10:00:00Z" }], 7, "2026-01-10");
+  assert.equal(logged.length, 0);
+  assert.equal(followupDue(quotes, [], 7, "2026-01-20").length, 2);
+
+  assert.deepEqual(parseSavedViews("basura"), []);
+  assert.deepEqual(parseSavedViews('[{"id":1}]'), []);
+  let views = addSavedView([], " Mis  ", { status: "Enviada", sort: "bad" }, "1");
+  views = addSavedView(views, "mis", { status: "Borrador" }, "2");
+  assert.equal(views.length, 1);
+  assert.equal(views[0].id, "2");
+  for (let i = 0; i < 20; i++) views = addSavedView(views, `v${i}`, {}, String(i));
+  assert.equal(views.length, MAX_SAVED_VIEWS);
+  assert.equal(removeSavedView(views, views[0].id).length, MAX_SAVED_VIEWS - 1);
+
+  const contacts = allClientContacts({ contactName: "Jefe", contacts: [
+    { id: "1", name: "Ana", role: "", email: "", phone: "", active: true },
+    { id: "2", name: "Luis", role: "", email: "", phone: "", active: false }] });
+  assert.deepEqual(contacts.map((c) => c.name), ["Jefe", "Ana"]);
+  assert.equal(contactOfQuote("{}"), null);
+  assert.equal(contactOfQuote("no json"), null);
+});

@@ -90,3 +90,26 @@ export function validityLabel(validity: QuoteValidity) {
 export function followupMessage(quote: Pick<CommercialQuote, 'number' | 'project'>, contactName = '') {
   return `Hola${contactName ? `, ${contactName}` : ''}.\n\nLes escribo para consultar si pudieron revisar la cotización ${quote.number}, correspondiente a ${quote.project}.\n\n¿Tienen alguna consulta o necesitan ajustar el alcance? Quedo atento para coordinar los próximos pasos.\n\nSaludos.`;
 }
+
+// Sent offers nobody has answered: suggest a follow-up once enough days passed
+// since the offer was issued or since the last follow-up that was recorded.
+export const FOLLOWUP_AFTER_DAYS = 7;
+export type FollowupEvent = { quotePublicId: string; eventType: string; createdAt: string };
+export function followupDue<T extends CommercialQuote>(quotes: T[], events: FollowupEvent[] = [], afterDays = FOLLOWUP_AFTER_DAYS, referenceDate = businessDate()) {
+  const today = dayNumber(referenceDate);
+  const lastFollowup = new Map<string, string>();
+  for (const event of events) if (event.eventType === 'SEGUIMIENTO_REALIZADO') {
+    const day = event.createdAt.slice(0, 10);
+    if (day > (lastFollowup.get(event.quotePublicId) || '')) lastFollowup.set(event.quotePublicId, day);
+  }
+  const due: Array<{ quote: T; daysSince: number; lastFollowup: string }> = [];
+  for (const quote of latestQuoteVersions(quotes)) {
+    if (quote.status !== 'Enviada' || today === null) continue;
+    const reference = [quote.issueDate, lastFollowup.get(quote.publicId) || ''].sort().at(-1) || '';
+    const since = dayNumber(reference);
+    if (since === null) continue;
+    const daysSince = today - since;
+    if (daysSince >= afterDays) due.push({ quote, daysSince, lastFollowup: lastFollowup.get(quote.publicId) || '' });
+  }
+  return due.sort((a, b) => b.daysSince - a.daysSince || a.quote.number.localeCompare(b.quote.number));
+}

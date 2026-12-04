@@ -151,6 +151,11 @@ import { composeQuoteLines, materialGroupsSchema, materialLines, type MaterialGr
 import { MaterialGroupsEditor } from "@/components/material-groups-editor";
 import { QuoteMaterialsPanel } from "@/components/quote-materials-panel";
 import { ClientContactsEditor } from "@/components/client-contacts-editor";
+import { LoadingState, AccessDenied, FlowStep, ActionButton, Field, FieldControlled, SelectField, Metric, ExecutionMetric } from "@/components/app-bits";
+import type { Client, CatalogItem, Quote, QuoteDetail, WorkOrder, UserNotification, ExecutionData, MaterialRequestOption, FieldTemplate, InventoryBalance, InventoryAllocation, PurchaseRequest, InventoryData, BillingDocument, BillingData, QuoteEvent, DocumentSnapshot, AppUser, AuditEvent, DashboardData, Section } from "@/lib/app-types";
+import { today, numberValue, money, statusClass, api, apiForm } from "@/lib/app-helpers";
+import { UsersPanel, AuditPanel, UserDialog } from "@/components/admin-panels";
+import { QuotesTable, ClientsTable, CatalogTable, OrdersTable } from "@/components/record-tables";
 import { SaveToLibraryDialog } from "@/components/save-to-library-dialog";
 import { fetchTemplate, QuoteTemplatesPanel, SaveTemplateDialog, TemplatePicker } from "@/components/quote-template-controls";
 import { instantiateMaterialGroups, type TemplateContent, type TemplateSummary } from "@/lib/quote-templates";
@@ -174,242 +179,10 @@ import { availableStock, inventoryHealth } from "@/lib/inventory";
 import { purchaseTotals } from "@/lib/procurement";
 import {
   ROLE_LABELS,
-  ROLES,
-  type AppRole,
   type Permission,
 } from "@/lib/permissions";
 
-type Client = {
-  publicId: string;
-  name: string;
-  taxId: string;
-  contactName: string;
-  email: string;
-  phone: string;
-  address: string;
-  businessActivity?: string; commune?: string; city?: string;
-  contacts?: ClientContact[];
-  updatedAt: string;
-};
 type QuoteLineDraft = QuoteLine & { rowId: string };
-type CatalogItem = {
-  publicId: string;
-  code: string;
-  type: string;
-  category: string;
-  name: string;
-  description: string;
-  unit: string;
-  unitCost: string;
-  unitPrice: string;
-  currency: string;
-  supplier: string;
-  reference?: string;
-  updatedAt?: string;
-  payloadJson?: string;
-};
-type Quote = {
-  publicId: string;
-  number: string;
-  rootPublicId: string;
-  parentPublicId: string;
-  clientPublicId: string;
-  clientName: string;
-  project: string;
-  issueDate: string;
-  status: string;
-  currency: string;
-  total: string;
-  netSubtotal: string;
-  internalCost: string;
-  estimatedProfit: string;
-  marginPercent: string;
-  revision: number;
-  locked: boolean;
-  lockedAt: string;
-  approvedAt: string;
-  approvedBy: string;
-  approvalNotes: string;
-  updatedAt: string;
-  payloadJson?: string;
-};
-type QuoteDetail = {
-  quote: Quote;
-  contact?: QuoteContact;
-  items: QuoteLine[];
-  manualItems?: QuoteLine[];
-  materialGroups: MaterialGroup[];
-  commercial: {
-    taxPercent: number;
-    overheadPercent: number;
-    contingencyPercent: number;
-    targetMarginPercent: number;
-    discountPercent: number;
-    roundingMultiple: number;
-    validityDays: number;
-    paymentTerms: string;
-    deliveryTerms: string;
-    notes: string;
-    technicalValidation: string;
-    scopeExclusions: string;
-  };
-};
-type WorkOrder = {
-  publicId: string;
-  number: string;
-  quotePublicId: string;
-  clientName: string;
-  project: string;
-  status: string;
-  responsible: string;
-  assignedUserPublicId: string;
-  assignedUserEmail: string;
-  priority: "Baja" | "Normal" | "Alta" | "Urgente";
-  dueDate: string;
-  assignmentUpdatedAt: string;
-  createdDate: string;
-  currency: string;
-  approvedSale: string;
-  plannedStart: string;
-  plannedEnd: string;
-  notes: string;
-  closedAt: string;
-  closedBy: string;
-  closureNotes: string;
-  budgetedCost: string;
-  actualCost: string;
-  actualProfit: string;
-  actualMarginPercent: string;
-};
-type UserNotification = {
-  publicId: string;
-  type: string;
-  title: string;
-  message: string;
-  entityType: string;
-  entityPublicId: string;
-  readAt: string;
-  createdAt: string;
-};
-type WorkEvidence = {
-  publicId: string;
-  fileName: string;
-  contentType: string;
-  byteSize: number;
-  caption: string;
-  createdBy: string;
-  createdAt: string;
-};
-type WorkSignoff = {
-  publicId: string;
-  customerName: string;
-  customerRole: string;
-  notes: string;
-  signedAt: string;
-  createdBy: string;
-};
-type ExecutionData = {
-  activities: ExecutionActivity[];
-  entries: ExecutionEntry[];
-  evidence: WorkEvidence[];
-  signoffs: WorkSignoff[];
-  materialRequests: MaterialRequest[];
-  requestOptions: MaterialRequestOption[];
-  metrics: {
-    progressPercent: number;
-    requiredActivities: number;
-    completedRequired: number;
-    hours: number;
-    materialEntries: number;
-    realCost: number;
-  };
-  showFinancials: boolean;
-  canApproveMaterials: boolean;
-  canManageTemplates: boolean;
-};
-type MaterialRequestOption = { publicId: string; code: string; name: string; unit: string; available: number };
-type FieldTemplate = {
-  publicId: string;
-  name: string;
-  category: string;
-  description: string;
-  activities: Array<{ publicId: string; title: string; required: boolean; defaultNotes: string }>;
-};
-type InventoryWarehouse = { publicId: string; code: string; name: string; location: string; active: boolean; isDefault: boolean };
-type InventoryBalance = { publicId: string; warehousePublicId: string; catalogItemPublicId: string; itemCode: string; itemName: string; unit: string; quantity: number; reservedQuantity: number; minimumQuantity: number; averageUnitCost: number; inventoryValue: number; updatedAt: string };
-type InventoryAllocation = { publicId: string; materialRequestPublicId: string; materialRequestItemPublicId: string; warehousePublicId: string; catalogItemPublicId: string; requestedQuantity: number; reservedQuantity: number; issuedQuantity: number; returnedQuantity: number; issueUnitCost: number; status: string };
-type InventoryRequest = MaterialRequest & { workOrderPublicId: string; order?: { publicId: string; number: string; clientName: string; project: string }; allocations: InventoryAllocation[] };
-type Supplier = { publicId: string; code: string; name: string; taxId: string; contactName: string; email: string; phone: string; address: string; paymentTerms: string; currency: string; active: boolean };
-type PurchaseItem = { publicId: string; catalogItemPublicId: string; description: string; quantity: number; unit: string; unitCost: number; lineTotal: number; receivedQuantity: number };
-type PurchaseRequest = { updatedAt?: string; dispatchNet?: number | string; publicId: string; number: string; materialRequestPublicId: string; workOrderPublicId: string; warehousePublicId: string; status: string; supplierPublicId: string; supplier: string; currency: string; discountPercent: number; taxPercent: number; subtotal: number; discountAmount: number; netSubtotal: number; taxAmount: number; total: number; notes: string; approvedBy: string; approvedAt: string; orderedAt: string; createdAt: string; order?: { publicId: string; number: string; clientName: string; project: string }; items: PurchaseItem[] };
-type InventoryMovement = { publicId: string; warehousePublicId: string; catalogItemPublicId: string; movementType: string; quantity: number; stockBefore: number; stockAfter: number; reservedBefore: number; reservedAfter: number; reference: string; reason: string; actor: string; createdAt: string };
-type InventoryCatalogOption = { currency?: string; publicId: string; code: string; name: string; unit: string; type: string; unitCost: number };
-type InventoryData = { warehouses: InventoryWarehouse[]; balances: InventoryBalance[]; movements: InventoryMovement[]; materialRequests: InventoryRequest[]; purchases: PurchaseRequest[]; suppliers: Supplier[]; catalogItems: InventoryCatalogOption[]; canManage: boolean; canManagePurchases: boolean; canApprovePurchases: boolean; canDocumentPurchases: boolean };
-type BillingPayment = { publicId: string; paymentDate: string; amount: number; method: string; reference: string; notes: string; recordedBy: string; createdAt: string };
-type BillingDocument = { publicId: string; number: string; workOrderPublicId: string; quotePublicId: string; clientName: string; project: string; concept: string; status: string; currency: string; issueDate: string; dueDate: string; netAmount: number; taxPercent: number; taxAmount: number; totalAmount: number; paidAmount: number; balance: number; notes: string; issuedAt: string; voidReason: string; payments: BillingPayment[] };
-type BillingOrder = { publicId: string; number: string; quotePublicId: string; clientName: string; project: string; currency: string; approvedSale: number; committedNet: number; availableNet: number; status: string };
-type BillingSummary = { billed: number; collected: number; receivable: number; overdue: number };
-type BillingData = { documents: BillingDocument[]; orders: BillingOrder[]; summaryByCurrency: Record<string, BillingSummary>; canManage: boolean; canRecordPayments: boolean; canDocument: boolean; notice: string };
-type QuoteEvent = {
-  publicId: string;
-  quotePublicId: string;
-  eventType: string;
-  actor: string;
-  detail: string;
-  createdAt: string;
-};
-type DocumentSnapshot = {
-  publicId: string;
-  entityType: "quote" | "work_order" | "purchase_order" | "closure_report" | "collection_document";
-  entityPublicId: string;
-  documentNumber: string;
-  revision: number;
-  version: number;
-  fileName: string;
-  byteSize: number;
-  sha256: string;
-  createdBy: string;
-  createdAt: string;
-};
-type AppUser = {
-  publicId: string;
-  email: string;
-  name: string;
-  role: AppRole;
-  active: boolean;
-  createdAt: string;
-  updatedAt: string;
-};
-type AuditEvent = {
-  publicId: string;
-  actorEmail: string;
-  actorName: string;
-  actorRole: AppRole;
-  action: string;
-  entityType: string;
-  entityPublicId: string;
-  detailJson: string;
-  createdAt: string;
-};
-type SessionInfo = {
-  user: { publicId: string; email: string; name: string; role: AppRole };
-  permissions: Permission[];
-};
-type DashboardData = {
-  company: Record<string, unknown>;
-  economicSettings: Record<string, unknown>;
-  clients: Client[];
-  catalogItems: CatalogItem[];
-  quotes: Quote[];
-  workOrders: WorkOrder[];
-  quoteEvents: QuoteEvent[];
-  sourceSchemaVersion: number;
-  settingsUpdatedAt: string;
-  session: SessionInfo;
-};
-type Section =
-  "dashboard" | "quotes" | "clients" | "catalog" | "orders" | "profitability" | "billing" | "inventory" | "users" | "audit" | "settings";
-
 const EMPTY_DATA: DashboardData = {
   company: {},
   economicSettings: {},
@@ -433,57 +206,6 @@ const EMPTY_DATA: DashboardData = {
     ],
   },
 };
-const today = () => businessDate();
-const numberValue = (value: unknown, fallback: number) =>
-  Number.isFinite(Number(value)) ? Number(value) : fallback;
-const money = (value: unknown, currency = "CLP") =>
-  new Intl.NumberFormat("es-CL", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: currency === "CLP" ? 0 : 2,
-  }).format(Number(value || 0));
-const statusClass = (status: string) =>
-  status === "Aprobada" || status === "Completada" || status === "Entregada"
-    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-    : status === "Enviada" || status === "En ejecución" || status === "Reservada"
-      ? "bg-blue-50 text-blue-700 border-blue-200"
-      : status === "Rechazada" || status === "Cancelada"
-        ? "bg-red-50 text-red-700 border-red-200"
-        : "bg-amber-50 text-amber-700 border-amber-200";
-const priorityClass = (priority: WorkOrder["priority"]) =>
-  priority === "Urgente"
-    ? "bg-red-50 text-red-700 border-red-200"
-    : priority === "Alta"
-      ? "bg-orange-50 text-orange-700 border-orange-200"
-      : priority === "Baja"
-        ? "bg-slate-50 text-slate-600 border-slate-200"
-        : "bg-blue-50 text-blue-700 border-blue-200";
-
-async function api<T>(url: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    signal: AbortSignal.timeout(20000),
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options?.headers ?? {}),
-    },
-  });
-  const body = (await response.json()) as T & { error?: string };
-  if (!response.ok)
-    throw Object.assign(
-      new Error(body.error || "La operación no pudo completarse."),
-      { status: response.status },
-    );
-  return body;
-}
-
-async function apiForm<T>(url: string, form: FormData): Promise<T> {
-  const response = await fetch(url, { method: "POST", body: form });
-  const body = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new Error(body.error || "La carga no pudo completarse.");
-  return body;
-}
-
 function overlayPendingOperations(
   base: DashboardData,
   operations: StoredOperation[],
@@ -612,10 +334,11 @@ export default function CotizadorApp() {
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
   const [templateToUse, setTemplateToUse] = useState("");
+  const [copyFromId, setCopyFromId] = useState("");
   const [templatesVersion, setTemplatesVersion] = useState(0);
   const handleQuoteOpenChange = useCallback((open: boolean) => {
     setQuoteOpen(open);
-    if (!open) { setEditingQuote(null); setTemplateToUse(""); }
+    if (!open) { setEditingQuote(null); setTemplateToUse(""); setCopyFromId(""); }
   }, []);
   const [selectedQuote, setSelectedQuote] = useState<Quote | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<WorkOrder | null>(null);
@@ -1305,6 +1028,8 @@ export default function CotizadorApp() {
                       : undefined
                   }
                   onEdit={can("quotes.write") ? (quote) => { setEditingQuote(quote); setQuoteOpen(true); } : undefined}
+                  onDuplicate={can("quotes.write") ? (quote) => { setEditingQuote(null); setTemplateToUse(""); setCopyFromId(quote.publicId); setQuoteOpen(true); } : undefined}
+                  onFollowupLogged={refresh}
                 />
               )}
               {section === "clients" && (
@@ -1375,6 +1100,7 @@ export default function CotizadorApp() {
           canSaveToLibrary={can("catalog.write")}
           onLibraryChanged={refresh}
           initialTemplateId={templateToUse}
+          copyFromId={copyFromId}
           templatesVersion={templatesVersion}
           onTemplateSaved={() => setTemplatesVersion((value) => value + 1)}
           onSaved={() => {
@@ -1471,37 +1197,6 @@ export default function CotizadorApp() {
       />
       <Toaster richColors position="top-right" />
     </SidebarProvider>
-  );
-}
-
-function LoadingState() {
-  return (
-    <div className="grid min-h-[65vh] place-items-center">
-      <div className="flex items-center gap-3 text-sm text-slate-500">
-        <Loader2 className="animate-spin text-amber-500" /> Preparando el
-        espacio de trabajo…
-      </div>
-    </div>
-  );
-}
-
-function AccessDenied({ message }: { message: string }) {
-  return (
-    <div className="grid min-h-[65vh] place-items-center">
-      <Card className="w-full max-w-lg border-red-200 shadow-sm">
-        <CardHeader>
-          <div className="mb-2 grid size-11 place-items-center rounded-xl bg-red-50 text-red-700">
-            <LockKeyhole className="size-5" />
-          </div>
-          <CardTitle>Acceso no habilitado</CardTitle>
-          <CardDescription>{message}</CardDescription>
-        </CardHeader>
-        <CardContent className="text-sm text-slate-600">
-          Un administrador debe activar este correo en Usuarios y roles, además
-          de autorizarlo en el acceso privado del sitio.
-        </CardContent>
-      </Card>
-    </div>
   );
 }
 
@@ -1656,7 +1351,7 @@ function Dashboard({
           </Card>
         ))}
       </section>
-      <OperationsOverview quotes={data.quotes} orders={data.workOrders} canReadQuotes={data.session.permissions.includes("quotes.read")} canReadOrders={data.session.permissions.includes("orders.read")} onQuote={onOpenQuote} onOrder={onOpenOrder} onQuotes={() => onSection("quotes")} onOrders={() => onSection("orders")} />
+      <OperationsOverview quotes={data.quotes} orders={data.workOrders} events={data.quoteEvents} canReadQuotes={data.session.permissions.includes("quotes.read")} canReadOrders={data.session.permissions.includes("orders.read")} onQuote={onOpenQuote} onOrder={onOpenOrder} onQuotes={() => onSection("quotes")} onOrders={() => onSection("orders")} />
       <section className="grid gap-5">
         <Card className="border-0 shadow-sm">
           <CardHeader className="flex-row items-center justify-between">
@@ -1689,636 +1384,6 @@ function Dashboard({
 
       </section>
     </div>
-  );
-}
-
-function QuotesTable({
-  quotes,
-  compact = false,
-  onManage,
-  onEdit,
-}: {
-  quotes: Quote[];
-  compact?: boolean;
-  onManage?: (quote: Quote) => void;
-  onEdit?: (quote: Quote) => void;
-}) {
-  return (
-    <div className="overflow-hidden rounded-xl border bg-white">
-      <Table className="mobile-card-table">
-        <TableHeader>
-          <TableRow className="bg-slate-50">
-            <TableHead>Número</TableHead>
-            <TableHead>Cliente / proyecto</TableHead>
-            <TableHead>Estado</TableHead>
-            {!compact && <TableHead className="text-right">Margen</TableHead>}
-            <TableHead className="text-right">Total</TableHead>
-            {(!compact || onManage || onEdit) && <TableHead />}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {quotes.length ? (
-            quotes.map((q) => (
-              <TableRow key={q.publicId}>
-                <TableCell data-label="Cotización">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-slate-900">
-                      {q.number}
-                    </span>
-                    {q.locked && (
-                      <LockKeyhole className="size-3.5 text-slate-400" />
-                    )}
-                  </div>
-                  <div className="text-xs text-slate-400">
-                    {q.issueDate}
-                    {q.revision
-                      ? ` · R${String(q.revision).padStart(2, "0")}`
-                      : ""}
-                  </div>
-                </TableCell>
-                <TableCell data-label="Descripción">
-                  <div className="font-medium">{q.clientName}</div>
-                  <div className="max-w-[260px] truncate text-xs text-slate-500">
-                    {q.project}
-                  </div>
-                </TableCell>
-                <TableCell data-label="Estado">
-                  <Badge variant="outline" className={statusClass(q.status)}>
-                    {q.status}
-                  </Badge>
-                </TableCell>
-                {!compact && (
-                  <TableCell data-label="Margen"
-                    className={`text-right font-semibold ${Number(q.marginPercent) < 0 ? "text-red-600" : "text-slate-700"}`}
-                  >
-                    {Number(q.marginPercent).toFixed(1)}%
-                  </TableCell>
-                )}
-                <TableCell data-label="Total" className="text-right font-semibold">
-                  {money(q.total, q.currency)}
-                </TableCell>
-                {(!compact || onManage || onEdit) && (
-                  <TableCell data-label="Acciones" className="text-right">
-                    <div className="flex justify-end gap-2">
-                      {onEdit && !q.locked && q.status === "Borrador" && (
-                        <Button variant="outline" size="sm" onClick={() => onEdit(q)}>
-                          <PenLine /> Editar
-                        </Button>
-                      )}
-                      {onManage && (
-                        <Button variant="outline" size="sm" onClick={() => onManage(q)}>
-                          Gestionar
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                )}
-              </TableRow>
-            ))
-          ) : (
-            <TableRow>
-              <TableCell
-                colSpan={6}
-                className="h-28 text-center text-slate-500"
-              >
-                Aún no hay cotizaciones.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
-function ClientsTable({ clients, onEdit, onDelete }: { clients: Client[]; onEdit?: (client: Client) => void; onDelete?: (client: Client) => void }) {
-  return (
-    <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-      <Table className="mobile-card-table">
-        <TableHeader>
-          <TableRow className="bg-slate-50">
-            <TableHead>Cliente</TableHead>
-            <TableHead>RUT</TableHead>
-            <TableHead>Contacto</TableHead>
-            <TableHead>Correo</TableHead>
-            <TableHead>Teléfono</TableHead>
-            {onEdit && <TableHead className="text-right">Acciones</TableHead>}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {clients.length ? (
-            clients.map((c) => (
-              <TableRow key={c.publicId}>
-                <TableCell data-label="Cliente" className="font-semibold">{c.name}</TableCell>
-                <TableCell data-label="RUT">{c.taxId || "—"}</TableCell>
-                <TableCell data-label="Contacto">{c.contactName || "—"}{c.contacts?.length ? <span className="ml-1 text-xs text-slate-500">+{c.contacts.length} más</span> : null}</TableCell>
-                <TableCell data-label="Correo">{c.email || "—"}</TableCell>
-                <TableCell data-label="Teléfono">{c.phone || "—"}</TableCell>
-                {onEdit && (
-                  <TableCell data-label="Acciones" className="text-right"><div className="flex flex-wrap justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => onEdit(c)}>
-                      <PenLine /> Editar
-                    </Button>
-                    {onDelete && <Button size="sm" variant="ghost" className="text-red-700" onClick={() => onDelete(c)}>Eliminar</Button>}
-                    </div></TableCell>
-                )}
-              </TableRow>
-            ))
-          ) : (
-            <TableRow>
-              <TableCell
-                colSpan={onEdit ? 6 : 5}
-                className="h-28 text-center text-slate-500"
-              >
-                Agregue su primer cliente o importe el respaldo v1.9.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
-function CatalogTable({ items, onEdit }: { items: CatalogItem[]; onEdit?: (item: CatalogItem) => void }) {
-  return (
-    <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-      <Table className="mobile-card-table">
-        <TableHeader>
-          <TableRow className="bg-slate-50">
-            <TableHead>Código</TableHead>
-            <TableHead>Descripción</TableHead>
-            <TableHead>Tipo</TableHead>
-            <TableHead>Unidad</TableHead>
-            <TableHead className="text-right">Costo interno</TableHead>
-            <TableHead className="text-right">Precio venta</TableHead>
-            {onEdit && <TableHead />}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {items.length ? (
-            items.map((i) => (
-              <TableRow key={i.publicId}>
-                <TableCell data-label="Código" className="font-mono text-xs font-semibold">
-                  {i.code}
-                </TableCell>
-                <TableCell data-label="Descripción">
-                  <div className="font-medium">{i.name}</div>
-                  <div className="text-xs text-slate-500">
-                    {i.category}
-                    {i.supplier ? ` · ${i.supplier}` : ""}
-                  </div>
-                </TableCell>
-                <TableCell data-label="Tipo">
-                  <Badge variant="secondary">{i.type}</Badge>
-                </TableCell>
-                <TableCell data-label="Unidad">{i.unit}</TableCell>
-                <TableCell data-label="Costo interno neto" className="bg-blue-50/60 text-right font-medium text-blue-800">
-                  {money(i.unitCost, i.currency)}
-                </TableCell>
-                <TableCell data-label="Precio venta neto" className="text-right font-semibold">
-                  {money(i.unitPrice, i.currency)}
-                </TableCell>
-                {onEdit && <TableCell data-label="Acciones" className="text-right"><Button size="sm" variant="outline" onClick={() => onEdit(i)}><PenLine />Editar</Button></TableCell>}
-              </TableRow>
-            ))
-          ) : (
-            <TableRow>
-              <TableCell
-                colSpan={onEdit ? 7 : 6}
-                className="h-28 text-center text-slate-500"
-              >
-                La biblioteca está vacía.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
-function OrdersTable({
-  orders,
-  onManage,
-}: {
-  orders: WorkOrder[];
-  onManage?: (order: WorkOrder) => void;
-}) {
-  return (
-    <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-      <Table>
-        <TableHeader>
-          <TableRow className="bg-slate-50">
-            <TableHead>Orden</TableHead>
-            <TableHead>Cliente / proyecto</TableHead>
-            <TableHead>Responsable</TableHead>
-            <TableHead>Prioridad</TableHead>
-            <TableHead>Compromiso</TableHead>
-            <TableHead>Estado</TableHead>
-            {onManage && <TableHead />}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {orders.length ? (
-            orders.map((o) => (
-              <TableRow key={o.publicId}>
-                <TableCell>
-                  <div className="font-semibold">{o.number}</div>
-                  <div className="text-xs text-slate-400">
-                    {o.createdDate || "—"}
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <div className="font-medium">{o.clientName}</div>
-                  <div className="text-xs text-slate-500">{o.project}</div>
-                </TableCell>
-                <TableCell>{o.responsible || "Sin asignar"}</TableCell>
-                <TableCell>
-                  <Badge variant="outline" className={priorityClass(o.priority || "Normal")}>
-                    {o.priority || "Normal"}
-                  </Badge>
-                </TableCell>
-                <TableCell className={isOrderOverdue(o.dueDate, o.status) ? "text-xs font-semibold text-red-700" : "text-xs"}>
-                  {o.dueDate || o.plannedEnd || "Sin fecha"}
-                  {isOrderOverdue(o.dueDate, o.status) && <div>Vencida</div>}
-                </TableCell>
-                <TableCell>
-                  <Badge variant="outline" className={statusClass(o.status)}>
-                    {o.status}
-                  </Badge>
-                </TableCell>
-                {onManage && (
-                  <TableCell className="text-right">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onManage(o)}
-                    >
-                      Gestionar
-                    </Button>
-                  </TableCell>
-                )}
-              </TableRow>
-            ))
-          ) : (
-            <TableRow>
-              <TableCell
-                colSpan={7}
-                className="h-28 text-center text-slate-500"
-              >
-                No hay trabajos asignados en esta bandeja.
-              </TableCell>
-            </TableRow>
-          )}
-        </TableBody>
-      </Table>
-    </div>
-  );
-}
-
-function UsersPanel({
-  users,
-  loading,
-  currentUserId,
-  onNew,
-  onEdit,
-}: {
-  users: AppUser[];
-  loading: boolean;
-  currentUserId: string;
-  onNew: () => void;
-  onEdit: (user: AppUser) => void;
-}) {
-  return (
-    <section className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-950">
-            Usuarios y roles
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Cuentas de acceso y permisos internos de cada persona.
-          </p>
-        </div>
-        <Button onClick={onNew}>
-          <Plus /> Agregar usuario
-        </Button>
-      </div>
-      <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <strong>Importante:</strong> entregue la contraseña inicial de forma privada. El usuario podrá ingresar inmediatamente mientras su cuenta permanezca activa.
-      </div>
-      <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-slate-50">
-              <TableHead>Persona</TableHead>
-              <TableHead>Correo</TableHead>
-              <TableHead>Rol</TableHead>
-              <TableHead>Estado</TableHead>
-              <TableHead>Actualizado</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableRow>
-                <TableCell
-                  colSpan={6}
-                  className="h-28 text-center text-slate-500"
-                >
-                  <Loader2 className="mx-auto size-5 animate-spin" />
-                </TableCell>
-              </TableRow>
-            ) : users.length ? (
-              users.map((user) => (
-                <TableRow key={user.publicId}>
-                  <TableCell className="font-semibold">
-                    {user.name}
-                    {user.publicId === currentUserId && (
-                      <span className="ml-2 text-xs font-normal text-slate-400">
-                        Usted
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell>{user.email}</TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">{ROLE_LABELS[user.role]}</Badge>
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="outline"
-                      className={
-                        user.active
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                          : "border-slate-200 bg-slate-50 text-slate-500"
-                      }
-                    >
-                      {user.active ? "Activo" : "Desactivado"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs text-slate-500">
-                    {user.updatedAt.slice(0, 16).replace("T", " ")}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onEdit(user)}
-                    >
-                      Editar
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={6}
-                  className="h-28 text-center text-slate-500"
-                >
-                  No existen usuarios registrados.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </section>
-  );
-}
-
-const AUDIT_LABELS: Record<string, string> = {
-  USER_CREATED: "Usuario creado",
-  USER_UPDATED: "Usuario actualizado",
-  CLIENT_CREATED: "Cliente creado",
-  CLIENT_UPDATED: "Cliente actualizado",
-  CATALOG_CREATED: "Ítem creado",
-  CATALOG_UPDATED: "Ítem actualizado",
-  QUOTE_CREATED: "Cotización creada",
-  QUOTE_LOCKED: "Cotización congelada",
-  QUOTE_REVISION_CREATED: "Revisión creada",
-  QUOTE_APPROVED: "Cotización aprobada",
-  WORK_ORDER_CREATED: "Orden creada",
-  WORK_ORDER_UPDATED: "Orden actualizada",
-  QUOTE_PDF_GENERATED: "PDF de cotización",
-  WORK_ORDER_PDF_GENERATED: "PDF de orden",
-  BACKUP_IMPORTED: "Respaldo importado",
-};
-
-function AuditPanel({
-  events,
-  loading,
-}: {
-  events: AuditEvent[];
-  loading: boolean;
-}) {
-  return (
-    <section className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-950">
-          Auditoría
-        </h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Quién realizó cada cambio sensible, cuándo y sobre qué registro.
-        </p>
-      </div>
-      <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-slate-50">
-              <TableHead>Fecha UTC</TableHead>
-              <TableHead>Usuario</TableHead>
-              <TableHead>Rol</TableHead>
-              <TableHead>Acción</TableHead>
-              <TableHead>Registro</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              <TableRow>
-                <TableCell
-                  colSpan={5}
-                  className="h-28 text-center text-slate-500"
-                >
-                  <Loader2 className="mx-auto size-5 animate-spin" />
-                </TableCell>
-              </TableRow>
-            ) : events.length ? (
-              events.map((event) => (
-                <TableRow key={event.publicId}>
-                  <TableCell className="whitespace-nowrap text-xs text-slate-500">
-                    {event.createdAt.slice(0, 19).replace("T", " ")}
-                  </TableCell>
-                  <TableCell>
-                    <div className="font-medium">{event.actorName}</div>
-                    <div className="text-xs text-slate-500">
-                      {event.actorEmail}
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="secondary">
-                      {ROLE_LABELS[event.actorRole] || event.actorRole}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="font-medium">
-                    {AUDIT_LABELS[event.action] ||
-                      event.action.replaceAll("_", " ")}
-                  </TableCell>
-                  <TableCell>
-                    <div className="text-sm">{event.entityType}</div>
-                    <div className="max-w-48 truncate font-mono text-[10px] text-slate-400">
-                      {event.entityPublicId || "—"}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  colSpan={5}
-                  className="h-28 text-center text-slate-500"
-                >
-                  La auditoría comenzará a registrar acciones con esta versión.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-    </section>
-  );
-}
-
-function UserDialog({
-  open,
-  user,
-  currentUserId,
-  onOpenChange,
-  onSaved,
-}: {
-  open: boolean;
-  user: AppUser | null;
-  currentUserId: string;
-  onOpenChange: (open: boolean) => void;
-  onSaved: () => void | Promise<void>;
-}) {
-  const [saving, setSaving] = useState(false);
-  const isSelf = user?.publicId === currentUserId;
-  const save = async (form: FormData) => {
-    setSaving(true);
-    try {
-      const payload = user
-        ? {
-            publicId: user.publicId,
-            name: String(form.get("name") || ""),
-            role: isSelf ? user.role : String(form.get("role")),
-            active: isSelf ? user.active : form.get("active") === "on",
-          }
-          : {
-            name: String(form.get("name") || ""),
-            email: String(form.get("email") || ""),
-            role: String(form.get("role")),
-            password: String(form.get("password") || ""),
-          };
-      await api("/api/users", {
-        method: user ? "PATCH" : "POST",
-        body: JSON.stringify(payload),
-      });
-      toast.success(
-        user
-          ? "Usuario actualizado."
-          : "Usuario creado y listo para iniciar sesión.",
-      );
-      await onSaved();
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "No fue posible guardar el usuario.",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{user ? "Editar usuario" : "Nuevo usuario"}</DialogTitle>
-          <DialogDescription>
-            El rol se valida en cada operación del servidor.
-          </DialogDescription>
-        </DialogHeader>
-        <form action={save} className="space-y-4">
-          <Field
-            name="name"
-            label="Nombre completo"
-            defaultValue={user?.name || ""}
-            required
-          />
-          {user ? (
-            <div className="space-y-2">
-              <Label>Correo autenticado</Label>
-              <Input value={user.email} disabled />
-            </div>
-          ) : (
-            <>
-              <Field name="email" label="Correo electrónico" type="email" required />
-              <Field name="password" label="Contraseña inicial" type="password" required minLength={10} maxLength={128} />
-            </>
-          )}
-          <div className="space-y-2">
-            <Label htmlFor="role">Rol</Label>
-            <select
-              id="role"
-              name="role"
-              defaultValue={user?.role || "technician"}
-              disabled={isSelf}
-              className="h-10 w-full rounded-md border bg-white px-3 text-sm disabled:bg-slate-100"
-            >
-              {ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {ROLE_LABELS[role]}
-                </option>
-              ))}
-            </select>
-          </div>
-          {user && (
-            <label className="flex items-center gap-3 rounded-xl border p-3 text-sm">
-              <input
-                type="checkbox"
-                name="active"
-                defaultChecked={user.active}
-                disabled={isSelf}
-                className="size-4"
-              />
-              <span>
-                <strong>Usuario activo</strong>
-                <span className="block text-xs text-slate-500">
-                  Al desactivarlo, las operaciones pendientes serán rechazadas
-                  al sincronizar.
-                </span>
-              </span>
-            </label>
-          )}
-          {isSelf && (
-            <div className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">
-              Por seguridad, no puede cambiar ni desactivar su propio rol.
-            </div>
-          )}
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancelar
-            </Button>
-            <Button disabled={saving}>
-              {saving && <Loader2 className="animate-spin" />} Guardar usuario
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }
 
@@ -2546,6 +1611,7 @@ function QuoteDialog({
   canSaveToLibrary,
   onLibraryChanged,
   initialTemplateId,
+  copyFromId,
   templatesVersion,
   onTemplateSaved,
   onSaved,
@@ -2559,6 +1625,7 @@ function QuoteDialog({
   canSaveToLibrary: boolean;
   onLibraryChanged: () => void;
   initialTemplateId: string;
+  copyFromId: string;
   templatesVersion: number;
   onTemplateSaved: () => void;
   onSaved: () => void;
@@ -2595,7 +1662,7 @@ function QuoteDialog({
   const savedContact = contact.contactId && contact.contactName ? contact : null;
   const contactOptions = (() => {
     const options = allClientContacts(client);
-    if (savedContact && !options.some((option) => option.id === savedContact.contactId)) options.push({ id: savedContact.contactId, name: savedContact.contactName, role: savedContact.contactRole, email: savedContact.contactEmail, phone: savedContact.contactPhone });
+    if (savedContact && !options.some((option) => option.id === savedContact.contactId)) options.push({ id: savedContact.contactId, name: savedContact.contactName, role: savedContact.contactRole, email: savedContact.contactEmail, phone: savedContact.contactPhone, active: true });
     return options;
   })();
   const economic = {
@@ -2660,8 +1727,7 @@ function QuoteDialog({
   };
   const [pendingTemplate, setPendingTemplate] = useState<(TemplateSummary & { content: TemplateContent }) | null>(null);
   const hasContent = lines.length > 0 || materialGroups.length > 0;
-  const loadTemplate = (template: TemplateSummary & { content: TemplateContent }) => {
-    const content = template.content;
+  const applyContent = (content: TemplateContent, notice: string) => {
     setQuoteCurrency(content.currency);
     setLines(content.items.map((item) => ({ ...item, rowId: crypto.randomUUID() })));
     setMaterialGroups(instantiateMaterialGroups(content.materialGroups));
@@ -2670,8 +1736,26 @@ function QuoteDialog({
     setRoundingMultiple(content.roundingMultiple); setValidityDays(content.validityDays);
     setPaymentTerms(content.paymentTerms); setDeliveryTerms(content.deliveryTerms); setNotes(content.notes);
     setTechnicalValidation(content.technicalValidation); setScopeExclusions(content.scopeExclusions);
-    toast.success(`Plantilla «${template.name}» cargada. Revise cantidades y precios antes de guardar.`);
+    toast.success(notice);
   };
+  const loadTemplate = (template: TemplateSummary & { content: TemplateContent }) => applyContent(template.content, `Plantilla «${template.name}» cargada. Revise cantidades y precios antes de guardar.`);
+  // "Repeat for another client": copy an earlier quote's content, never its client, number or status.
+  useEffect(() => {
+    if (!open || quotePublicId || !copyFromId) return;
+    let cancelled = false;
+    void cachedApi<QuoteDetail>(`/api/quotes?publicId=${encodeURIComponent(copyFromId)}`).then((detail) => {
+      if (cancelled) return;
+      const c = detail.commercial;
+      applyContent({
+        currency: detail.quote.currency as TemplateContent["currency"], taxPercent: c.taxPercent, overheadPercent: c.overheadPercent, contingencyPercent: c.contingencyPercent,
+        targetMarginPercent: c.targetMarginPercent, discountPercent: c.discountPercent, roundingMultiple: c.roundingMultiple, validityDays: c.validityDays,
+        paymentTerms: c.paymentTerms, deliveryTerms: c.deliveryTerms, notes: c.notes, technicalValidation: c.technicalValidation || "", scopeExclusions: c.scopeExclusions || "",
+        materialGroups: detail.materialGroups ?? [], items: (detail.manualItems ?? detail.items).map((item) => ({ name: item.name, detail: item.detail || "", quantity: item.quantity, unit: item.unit, unitCost: item.unitCost, unitPrice: item.unitPrice, sourceCatalogItemPublicId: item.sourceCatalogItemPublicId })),
+      }, `Copia de ${detail.quote.number} lista. Elija el cliente y revise los precios.`);
+      setProject(`${detail.quote.project} (copia)`);
+    }).catch((error) => { if (!cancelled) toast.error(error instanceof Error ? error.message : "No fue posible copiar la cotización."); });
+    return () => { cancelled = true; };
+  }, [open, quotePublicId, copyFromId]);
   const requestTemplate = (template: TemplateSummary & { content: TemplateContent }) => {
     if (hasContent) setPendingTemplate(template); else loadTemplate(template);
   };
@@ -2681,6 +1765,7 @@ function QuoteDialog({
     void fetchTemplate(initialTemplateId).then((template) => { if (!cancelled) loadTemplate(template); }).catch((error) => { if (!cancelled) toast.error(error instanceof Error ? error.message : "No fue posible cargar la plantilla."); });
     return () => { cancelled = true; };
     // The template is loaded once per opening of the dialog.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, quotePublicId, initialTemplateId]);
   const templateContent = (): TemplateContent => ({
     currency: quoteCurrency as TemplateContent["currency"], taxPercent, overheadPercent, contingencyPercent, targetMarginPercent,
@@ -4348,10 +3433,6 @@ function FieldExecutionPanel({
   );
 }
 
-function ExecutionMetric({ label, value, icon: Icon }: { label: string; value: string; icon: typeof Camera }) {
-  return <div className="flex items-center justify-between rounded-xl border bg-white p-3"><div><div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</div><div className="mt-1 text-xl font-bold text-slate-950">{value}</div></div><Icon className="size-5 text-amber-600" /></div>;
-}
-
 function SignaturePad({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
@@ -4692,165 +3773,3 @@ function DocumentsPanel({
   );
 }
 
-function FlowStep({
-  icon: Icon,
-  label,
-  active,
-}: {
-  icon: typeof FilePlus2;
-  label: string;
-  active: boolean;
-}) {
-  return (
-    <div
-      className={`flex items-center gap-2 rounded-xl border p-3 text-xs font-semibold ${active ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "bg-slate-50 text-slate-400"}`}
-    >
-      <Icon className="size-4" />
-      {label}
-    </div>
-  );
-}
-function ActionButton({
-  icon: Icon,
-  title,
-  note,
-  working,
-  onClick,
-}: {
-  icon: typeof FilePlus2;
-  title: string;
-  note: string;
-  working: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={working}
-      className="flex items-start gap-3 rounded-xl border bg-white p-4 text-left transition hover:border-amber-300 hover:bg-amber-50 disabled:opacity-50"
-    >
-      {working ? (
-        <Loader2 className="mt-0.5 size-5 animate-spin" />
-      ) : (
-        <Icon className="mt-0.5 size-5 text-amber-600" />
-      )}
-      <span>
-        <span className="block text-sm font-semibold">{title}</span>
-        <span className="mt-1 block text-xs text-slate-500">{note}</span>
-      </span>
-    </button>
-  );
-}
-
-function Field({
-  name,
-  label,
-  type = "text",
-  defaultValue = "",
-  required = false,
-  minLength,
-  maxLength,
-}: {
-  name: string;
-  label: string;
-  type?: string;
-  defaultValue?: string;
-  required?: boolean;
-  minLength?: number;
-  maxLength?: number;
-}) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={name}>{label}</Label>
-      <Input
-        id={name}
-        name={name}
-        type={type}
-        defaultValue={defaultValue}
-        required={required}
-        minLength={minLength}
-        maxLength={maxLength}
-        min={type === "number" ? 0 : undefined}
-        step={type === "number" ? "any" : undefined}
-      />
-    </div>
-  );
-}
-function FieldControlled({
-  label,
-  value,
-  onChange,
-  placeholder,
-  disabled = false,
-  type = "text",
-}: {
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  disabled?: boolean;
-  type?: "text" | "number" | "date" | "email";
-}) {
-  return (
-    <div className="space-y-2">
-      <Label>{label}</Label>
-      <Input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        disabled={disabled}
-        type={type}
-      />
-    </div>
-  );
-}
-function SelectField({
-  name,
-  label,
-  options,
-  defaultValue,
-}: {
-  name: string;
-  label: string;
-  options: string[];
-  defaultValue?: string;
-}) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={name}>{label}</Label>
-      <select
-        id={name}
-        name={name}
-        defaultValue={defaultValue}
-        className="h-9 w-full rounded-md border bg-white px-3 text-sm"
-      >
-        {options.map((o) => (
-          <option key={o}>{o}</option>
-        ))}
-      </select>
-    </div>
-  );
-}
-function Metric({
-  label,
-  value,
-  negative,
-}: {
-  label: string;
-  value: string;
-  negative?: boolean;
-}) {
-  return (
-    <div className="rounded-xl border border-blue-100 bg-blue-50 p-3">
-      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-        {label}
-      </div>
-      <div
-        className={`mt-1 text-sm font-bold ${negative ? "text-red-600" : "text-blue-900"}`}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}

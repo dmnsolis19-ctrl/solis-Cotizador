@@ -19,12 +19,14 @@ test("normalizes and validates Chilean RUT values", async () => {
 });
 
 test("connects client editing across UI, API, audit and offline sync", async () => {
-  const [app, route, sync, contract] = await Promise.all([
+  const [appMain, tables, route, sync, contract] = await Promise.all([
     readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/record-tables.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/api/clients/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/api/sync/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../lib/sync-contract.ts", import.meta.url), "utf8"),
   ]);
+  const app = appMain + tables;
   assert.match(app, /client\s*\?\s*"client\.update"\s*:\s*"client\.create"/);
   assert.match(app, /<PenLine \/> Editar/);
   assert.match(app, /expectedUpdatedAt/);
