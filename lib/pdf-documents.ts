@@ -27,15 +27,14 @@ export function buildSupplierInquiryPdf(input: { company: CompanyData; number: s
   l.paragraph(`Proyecto: ${input.project}`, 9, true);
   l.paragraph("Solicitamos precio unitario neto, moneda, impuestos, disponibilidad, plazo de entrega, despacho, garantía y vigencia de su oferta.");
   l.paragraph("Documento para solicitar una oferta. No constituye una orden de compra."); l.gap();
+  // One compact table: what to quote, how many and a column to fill in the price.
+  const widths = [26, 150, l.width - 26 - 150 - 50 - 44 - 84, 50, 44, 84];
+  const tableHeader = () => l.row(["N°", "Material", "Descripción", "Cant.", "Unidad", "Precio unit. neto"].map((value, column) => ({ value, width: widths[column], bold: true, fill: QUOTE_BLUE, color: WHITE, align: "center" })), true, 7.4, 4, undefined, { strokeWidth: 0.45 });
+  tableHeader();
   input.rows.forEach((item, index) => {
-    l.ensure(95);
-    l.paragraph(`${index + 1}. ${item.code ? item.code + " - " : ""}${item.description}`, 8.5, true);
-    l.paragraph(`Cantidad: ${item.quantity} ${item.unit}`);
-    if (item.brand) l.paragraph(`Marca / modelo: ${item.brand}`);
-    if (item.specification) l.paragraph(`Especificación: ${item.specification}`);
-    l.paragraph(`Lista(s): ${item.lists.join(" / ")}`);
-    l.paragraph("Precio unitario: __________________  Plazo: __________________");
-    l.gap();
+    const description = [item.specification, item.brand ? `Marca / modelo: ${item.brand}` : ""].filter(Boolean).join("\n");
+    const values = [index + 1, `${item.code ? item.code + " - " : ""}${item.description}`, description || "-", Number(item.quantity).toLocaleString("es-CL", { maximumFractionDigits: 6 }), item.unit, " "];
+    l.row(values.map((value, column) => ({ value, width: widths[column], firstParagraphBold: column === 1, fill: index % 2 ? QUOTE_ALTERNATE : WHITE, align: column === 1 || column === 2 ? "left" : "center" })), true, 7.2, 4, tableHeader, { keepTogether: true, strokeWidth: 0.45 });
   });
   return l.bytes();
 }

@@ -5,6 +5,7 @@ import { clients } from "@/db/schema";
 import { writeAuditEvent } from "@/lib/audit";
 import { authorizationResponse, requirePermission } from "@/lib/auth";
 import { isValidChileRut, normalizeChileRut } from "@/lib/clients";
+import { clientContactsSchema, readClientContacts } from "@/lib/client-contacts";
 
 const clientFieldsSchema = z.object({
   name: z.string().trim().min(2).max(180),
@@ -16,6 +17,8 @@ const clientFieldsSchema = z.object({
   businessActivity: z.string().trim().max(180).default(""),
   commune: z.string().trim().max(120).default(""),
   city: z.string().trim().max(120).default(""),
+  // Optional: older offline operations omit it and must not erase saved contacts.
+  contacts: clientContactsSchema.optional(),
 });
 const createClientSchema = clientFieldsSchema.extend({ publicId: z.string().uuid().optional() });
 const updateClientSchema = clientFieldsSchema.extend({
@@ -47,9 +50,9 @@ export async function POST(request: Request) {
     if (existing) return Response.json({ error: "Ya existe un cliente con ese identificador." }, { status: 409 });
     const { publicId: _requestedPublicId, ...fields } = input;
     void _requestedPublicId;
-    const fullRecord = clientRecord(fields);
-    const { businessActivity: _activity, commune: _commune, city: _city, ...record } = fullRecord;
-    void _activity; void _commune; void _city;
+    const fullRecord = { ...clientRecord(fields), contacts: fields.contacts ?? [] };
+    const { businessActivity: _activity, commune: _commune, city: _city, contacts: _contacts, ...record } = fullRecord;
+    void _activity; void _commune; void _city; void _contacts;
     if (await duplicateRut(db, ownerEmail, record.taxId)) {
       return Response.json({ error: "Ya existe un cliente activo con ese RUT." }, { status: 409 });
     }
@@ -83,9 +86,9 @@ export async function PATCH(request: Request) {
 
     const { publicId, expectedUpdatedAt: _expectedUpdatedAt, ...fields } = input;
     void _expectedUpdatedAt;
-    const fullRecord = clientRecord(fields);
-    const { businessActivity: _activity, commune: _commune, city: _city, ...record } = fullRecord;
-    void _activity; void _commune; void _city;
+    const fullRecord = { ...clientRecord(fields), contacts: fields.contacts ?? readClientContacts(existing.payloadJson) };
+    const { businessActivity: _activity, commune: _commune, city: _city, contacts: _contacts, ...record } = fullRecord;
+    void _activity; void _commune; void _city; void _contacts;
     if (await duplicateRut(db, ownerEmail, record.taxId, publicId)) {
       return Response.json({ error: "Ya existe otro cliente activo con ese RUT." }, { status: 409 });
     }

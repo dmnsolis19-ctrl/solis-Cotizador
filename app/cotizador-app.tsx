@@ -17,6 +17,8 @@ import {
   ClipboardCheck,
   Cloud,
   CloudOff,
+  BookmarkPlus,
+  LayoutTemplate,
   Copy,
   Download,
   FileCheck2,
@@ -148,6 +150,12 @@ import { StockScanPanel } from "@/components/stock-scan-panel";
 import { composeQuoteLines, materialGroupsSchema, materialLines, type MaterialGroup } from "@/lib/material-groups";
 import { MaterialGroupsEditor } from "@/components/material-groups-editor";
 import { QuoteMaterialsPanel } from "@/components/quote-materials-panel";
+import { ClientContactsEditor } from "@/components/client-contacts-editor";
+import { SaveToLibraryDialog } from "@/components/save-to-library-dialog";
+import { fetchTemplate, QuoteTemplatesPanel, SaveTemplateDialog, TemplatePicker } from "@/components/quote-template-controls";
+import { instantiateMaterialGroups, type TemplateContent, type TemplateSummary } from "@/lib/quote-templates";
+import type { LibraryDraft } from "@/lib/library-draft";
+import { allClientContacts, EMPTY_QUOTE_CONTACT, type ClientContact, type QuoteContact } from "@/lib/client-contacts";
 import { DocumentShare } from "@/components/document-share";
 import { businessDate } from "@/lib/dates";
 import {
@@ -180,6 +188,7 @@ type Client = {
   phone: string;
   address: string;
   businessActivity?: string; commune?: string; city?: string;
+  contacts?: ClientContact[];
   updatedAt: string;
 };
 type QuoteLineDraft = QuoteLine & { rowId: string };
@@ -226,6 +235,7 @@ type Quote = {
 };
 type QuoteDetail = {
   quote: Quote;
+  contact?: QuoteContact;
   items: QuoteLine[];
   manualItems?: QuoteLine[];
   materialGroups: MaterialGroup[];
@@ -496,6 +506,7 @@ function overlayPendingOperations(
         email: String(payload.email || ""),
         phone: String(payload.phone || ""),
         address: String(payload.address || ""),
+        contacts: Array.isArray(payload.contacts) ? (payload.contacts as ClientContact[]) : undefined,
         updatedAt: String(payload.expectedUpdatedAt || operation.createdAt),
       };
       next.clients = [
@@ -600,9 +611,11 @@ export default function CotizadorApp() {
   const [bundlesRevision, setBundlesRevision] = useState(0);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [editingQuote, setEditingQuote] = useState<Quote | null>(null);
+  const [templateToUse, setTemplateToUse] = useState("");
+  const [templatesVersion, setTemplatesVersion] = useState(0);
   const handleQuoteOpenChange = useCallback((open: boolean) => {
     setQuoteOpen(open);
-    if (!open) setEditingQuote(null);
+    if (!open) { setEditingQuote(null); setTemplateToUse(""); }
   }, []);
   const [selectedQuote, setSelectedQuote] = useState<Quote | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<WorkOrder | null>(null);
@@ -894,7 +907,7 @@ export default function CotizadorApp() {
   const filteredClients = useMemo(
     () =>
       data.clients.filter((c) =>
-        matchesCommercialSearch(`${c.name} ${c.taxId} ${c.contactName} ${c.email} ${c.phone}`, query),
+        matchesCommercialSearch(`${c.name} ${c.taxId} ${c.contactName} ${c.email} ${c.phone} ${(c.contacts || []).map((contact) => `${contact.name} ${contact.role} ${contact.email}`).join(" ")}`, query),
       ),
     [data.clients, query],
   );
@@ -1301,6 +1314,7 @@ export default function CotizadorApp() {
                   onEdit={can("clients.write") ? (client) => { setEditingClient(client); setClientOpen(true); } : undefined}
                 />
               )}
+              {section === "quotes" && can("quotes.read") && <QuoteTemplatesPanel version={templatesVersion} online={online} canWrite={can("quotes.write")} onUse={(id) => { setEditingQuote(null); setTemplateToUse(id); setQuoteOpen(true); }} />}
               {(section === "quotes" && can("quotes.write") || section === "clients" && can("clients.write")) && <RecycleBin kind={section === "quotes" ? "quote" : "client"} online={online} target={archiveTarget} onClose={() => setArchiveTarget(null)} onChanged={refresh} />}
               {section === "catalog" && (
                 <div className="space-y-5">{can("catalog.write") && <CatalogImportPanel online={online} onImported={refresh} />}<MetalconPanel online={online} canWrite={can("catalog.write")} catalog={data.catalogItems} onImported={refresh} onQueued={() => void updateQueueStatus()} onBundleSaved={() => setBundlesRevision(value => value + 1)} /><CatalogBundlesPanel refreshKey={bundlesRevision} catalog={data.catalogItems} canWrite={can("catalog.write")} onQueued={() => void updateQueueStatus()} /><LaborPanel canWrite={can("catalog.write")} existingCodes={data.catalogItems.map(i => i.code)} onSaved={refresh} onQueued={() => void updateQueueStatus()} /><PriceReferencePanel online={online} canImport={can("catalog.write")} existingCodes={data.catalogItems.map((item) => item.code)} onImported={refresh} /><CatalogTable items={filteredCatalog} onEdit={can("catalog.write") ? (item) => { setEditingCatalog(item); setCatalogOpen(true); } : undefined} /></div>
@@ -1358,6 +1372,11 @@ export default function CotizadorApp() {
           data={data}
           quote={editingQuote}
           online={online}
+          canSaveToLibrary={can("catalog.write")}
+          onLibraryChanged={refresh}
+          initialTemplateId={templateToUse}
+          templatesVersion={templatesVersion}
+          onTemplateSaved={() => setTemplatesVersion((value) => value + 1)}
           onSaved={() => {
             refresh();
             setSection("quotes");
@@ -1791,7 +1810,7 @@ function ClientsTable({ clients, onEdit, onDelete }: { clients: Client[]; onEdit
               <TableRow key={c.publicId}>
                 <TableCell data-label="Cliente" className="font-semibold">{c.name}</TableCell>
                 <TableCell data-label="RUT">{c.taxId || "—"}</TableCell>
-                <TableCell data-label="Contacto">{c.contactName || "—"}</TableCell>
+                <TableCell data-label="Contacto">{c.contactName || "—"}{c.contacts?.length ? <span className="ml-1 text-xs text-slate-500">+{c.contacts.length} más</span> : null}</TableCell>
                 <TableCell data-label="Correo">{c.email || "—"}</TableCell>
                 <TableCell data-label="Teléfono">{c.phone || "—"}</TableCell>
                 {onEdit && (
@@ -2317,14 +2336,17 @@ function ClientDialog({
   onQueued: (client: Client) => void;
 }) {
   const [saving, setSaving] = useState(false);
+  const [contacts, setContacts] = useState<ClientContact[]>(() => client?.contacts ?? []);
   const save = async (form: FormData) => {
+    const filled = contacts.filter((contact) => contact.name.trim());
     setSaving(true);
     try {
       const payload = {
         publicId: client?.publicId ?? crypto.randomUUID(),
         ...(client?.updatedAt ? { expectedUpdatedAt: client.updatedAt } : {}),
         ...Object.fromEntries(form),
-      } as Record<string, string>;
+        contacts: filled,
+      } as unknown as Record<string, string>;
       const operation = client ? "client.update" : "client.create";
       const result = await executeOrQueue(operation, payload);
       if (result.queued) {
@@ -2336,6 +2358,7 @@ function ClientDialog({
           email: payload.email || "",
           phone: payload.phone || "",
           address: payload.address || "",
+          contacts: filled,
           updatedAt: new Date().toISOString(),
         });
         toast.warning(client ? "Cambios del cliente guardados en la cola offline." : "Cliente guardado en la cola offline.");
@@ -2352,7 +2375,7 @@ function ClientDialog({
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[92vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{client ? "Editar cliente" : "Nuevo cliente"}</DialogTitle>
           <DialogDescription>
@@ -2363,13 +2386,14 @@ function ClientDialog({
           <Field name="name" label="Razón social o nombre" defaultValue={client?.name} required minLength={2} maxLength={180} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field name="taxId" label="RUT" defaultValue={client?.taxId} maxLength={20} />
-            <Field name="contactName" label="Contacto" defaultValue={client?.contactName} maxLength={180} />
+            <Field name="contactName" label="Contacto principal" defaultValue={client?.contactName} maxLength={180} />
           </div>
           <Field name="email" label="Correo" type="email" defaultValue={client?.email} maxLength={254} />
           <div className="grid gap-4 sm:grid-cols-2">
             <Field name="phone" label="Teléfono" defaultValue={client?.phone} maxLength={60} />
             <Field name="address" label="Dirección" defaultValue={client?.address} maxLength={500} />
           </div>
+          <ClientContactsEditor contacts={contacts} onChange={setContacts} />
           <Field name="businessActivity" label="Giro para facturación" defaultValue={client?.businessActivity} maxLength={180} />
           <div className="grid gap-4 sm:grid-cols-2"><Field name="commune" label="Comuna" defaultValue={client?.commune} maxLength={120} /><Field name="city" label="Ciudad" defaultValue={client?.city} maxLength={120} /></div>
           <DialogFooter>
@@ -2508,12 +2532,22 @@ function CatalogDialog({
   );
 }
 
+function contactFor(client: Client | undefined, contactId?: string, fallback: QuoteContact | null = null): QuoteContact {
+  const options = allClientContacts(client);
+  const chosen = options.find((option) => option.id === contactId) ?? (contactId && fallback?.contactId === contactId ? { id: fallback.contactId, name: fallback.contactName, role: fallback.contactRole, email: fallback.contactEmail, phone: fallback.contactPhone } : contactId ? undefined : options[0]);
+  return chosen ? { contactId: chosen.id, contactName: chosen.name, contactRole: chosen.role, contactEmail: chosen.email, contactPhone: chosen.phone } : EMPTY_QUOTE_CONTACT;
+}
 function QuoteDialog({
   open,
   onOpenChange,
   data,
   quote,
   online,
+  canSaveToLibrary,
+  onLibraryChanged,
+  initialTemplateId,
+  templatesVersion,
+  onTemplateSaved,
   onSaved,
   onQueued,
 }: {
@@ -2522,12 +2556,19 @@ function QuoteDialog({
   data: DashboardData;
   quote: Quote | null;
   online: boolean;
+  canSaveToLibrary: boolean;
+  onLibraryChanged: () => void;
+  initialTemplateId: string;
+  templatesVersion: number;
+  onTemplateSaved: () => void;
   onSaved: () => void;
   onQueued: () => void;
 }) {
   const settings = data.economicSettings;
   const quotePublicId = quote?.publicId || "";
   const [clientId, setClientId] = useState("");
+  const [contact, setContact] = useState<QuoteContact>(EMPTY_QUOTE_CONTACT);
+  const [libraryTarget, setLibraryTarget] = useState<{ draft: LibraryDraft; kind: "line"; rowId: string } | { draft: LibraryDraft; kind: "material"; groupId: string; materialId: string } | null>(null);
   const [project, setProject] = useState("");
   const [issueDate, setIssueDate] = useState(today());
   const [quoteCurrency, setQuoteCurrency] = useState("CLP");
@@ -2549,6 +2590,14 @@ function QuoteDialog({
   const [technicalValidation, setTechnicalValidation] = useState("");
   const [scopeExclusions, setScopeExclusions] = useState("");
   const client = data.clients.find((item) => item.publicId === clientId);
+  // A saved contact that was later removed from the client stays selectable so
+  // editing a draft never silently changes who the quote was addressed to.
+  const savedContact = contact.contactId && contact.contactName ? contact : null;
+  const contactOptions = (() => {
+    const options = allClientContacts(client);
+    if (savedContact && !options.some((option) => option.id === savedContact.contactId)) options.push({ id: savedContact.contactId, name: savedContact.contactName, role: savedContact.contactRole, email: savedContact.contactEmail, phone: savedContact.contactPhone });
+    return options;
+  })();
   const economic = {
     overheadPercent,
     contingencyPercent,
@@ -2572,6 +2621,7 @@ function QuoteDialog({
         const detail = await cachedApi<QuoteDetail>(`/api/quotes?publicId=${encodeURIComponent(quotePublicId)}`);
         if (cancelled) return;
         setClientId(detail.quote.clientPublicId || "");
+        setContact(detail.contact ?? EMPTY_QUOTE_CONTACT);
         setProject(detail.quote.project);
         setIssueDate(detail.quote.issueDate);
         setQuoteCurrency(detail.quote.currency);
@@ -2599,6 +2649,44 @@ function QuoteDialog({
     })();
     return () => { cancelled = true; };
   }, [open, quotePublicId, onOpenChange]);
+  const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
+  // Closing by mistake (Escape, a click outside) must not throw away a long quote.
+  // A ref, not state: re-rendering during the capture phase swallows the first keystroke.
+  const touched = useRef(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const requestClose = (next: boolean) => {
+    if (!next && touched.current && !saving) setConfirmClose(true);
+    else onOpenChange(next);
+  };
+  const [pendingTemplate, setPendingTemplate] = useState<(TemplateSummary & { content: TemplateContent }) | null>(null);
+  const hasContent = lines.length > 0 || materialGroups.length > 0;
+  const loadTemplate = (template: TemplateSummary & { content: TemplateContent }) => {
+    const content = template.content;
+    setQuoteCurrency(content.currency);
+    setLines(content.items.map((item) => ({ ...item, rowId: crypto.randomUUID() })));
+    setMaterialGroups(instantiateMaterialGroups(content.materialGroups));
+    setDiscount(content.discountPercent); setTaxPercent(content.taxPercent); setOverheadPercent(content.overheadPercent);
+    setContingencyPercent(content.contingencyPercent); setTargetMarginPercent(content.targetMarginPercent);
+    setRoundingMultiple(content.roundingMultiple); setValidityDays(content.validityDays);
+    setPaymentTerms(content.paymentTerms); setDeliveryTerms(content.deliveryTerms); setNotes(content.notes);
+    setTechnicalValidation(content.technicalValidation); setScopeExclusions(content.scopeExclusions);
+    toast.success(`Plantilla «${template.name}» cargada. Revise cantidades y precios antes de guardar.`);
+  };
+  const requestTemplate = (template: TemplateSummary & { content: TemplateContent }) => {
+    if (hasContent) setPendingTemplate(template); else loadTemplate(template);
+  };
+  useEffect(() => {
+    if (!open || quotePublicId || !initialTemplateId) return;
+    let cancelled = false;
+    void fetchTemplate(initialTemplateId).then((template) => { if (!cancelled) loadTemplate(template); }).catch((error) => { if (!cancelled) toast.error(error instanceof Error ? error.message : "No fue posible cargar la plantilla."); });
+    return () => { cancelled = true; };
+    // The template is loaded once per opening of the dialog.
+  }, [open, quotePublicId, initialTemplateId]);
+  const templateContent = (): TemplateContent => ({
+    currency: quoteCurrency as TemplateContent["currency"], taxPercent, overheadPercent, contingencyPercent, targetMarginPercent,
+    discountPercent: discount, roundingMultiple, validityDays, paymentTerms, deliveryTerms, notes, technicalValidation, scopeExclusions,
+    materialGroups, items: lines.map((line) => ({ name: line.name, detail: line.detail || "", quantity: line.quantity, unit: line.unit, unitCost: line.unitCost, unitPrice: line.unitPrice, sourceCatalogItemPublicId: line.sourceCatalogItemPublicId })),
+  });
   const addCatalog = () => {
     const item = data.catalogItems.find(
       (entry) => entry.publicId === catalogId,
@@ -2654,8 +2742,9 @@ function QuoteDialog({
     });
   };
   const save = async () => {
-    if (!client || !project.trim() || (!lines.length && !materialGroups.length)) {
-      toast.error("Seleccione cliente, proyecto y al menos una partida.");
+    const missing = [!client && "elija un cliente", !project.trim() && "escriba el nombre del proyecto", !lines.length && !materialGroups.length && "agregue al menos una partida o lista de materiales"].filter(Boolean);
+    if (!client || missing.length) {
+      toast.error(`Falta completar: ${missing.join(", ")}.`);
       return;
     }
     const validatedGroups = materialGroupsSchema.safeParse(materialGroups);
@@ -2669,6 +2758,7 @@ function QuoteDialog({
       ...(quote ? { expectedUpdatedAt: quote.updatedAt } : {}),
       clientPublicId: client.publicId,
       clientName: client.name,
+      ...contact,
       project,
       issueDate,
       currency: quoteCurrency,
@@ -2713,21 +2803,21 @@ function QuoteDialog({
     }
   };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] overflow-x-hidden overflow-y-auto sm:max-w-6xl">
+    <Dialog open={open} onOpenChange={requestClose}>
+      <DialogContent className="max-h-[92vh] grid-cols-[minmax(0,1fr)] overflow-x-hidden overflow-y-auto sm:max-w-6xl">
         <DialogHeader>
           <DialogTitle>{quote ? `Editar ${quote.number}` : "Nueva cotización"}</DialogTitle>
           <DialogDescription>
             {quote ? "Los cambios conservan el número y la trazabilidad de esta revisión." : "Los valores azules son internos; no se mostrarán al cliente."}
           </DialogDescription>
         </DialogHeader>
-        {loadingDetails ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500"><Loader2 className="animate-spin" /> Cargando borrador…</div> : <>
+        {loadingDetails ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500"><Loader2 className="animate-spin" /> Cargando borrador…</div> : <div className="contents" onInputCapture={() => { touched.current = true; }} onClickCapture={(event) => { if ((event.target as HTMLElement).closest("button")) touched.current = true; }}>
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[1fr_1fr_130px_150px]">
           <div className="space-y-2">
             <Label>Cliente</Label>
             <select
               value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
+              onChange={(e) => { setClientId(e.target.value); setContact(contactFor(data.clients.find((item) => item.publicId === e.target.value))); }}
               className="h-10 w-full rounded-md border bg-white px-3 text-sm"
             >
               <option value="">Seleccione un cliente</option>
@@ -2737,6 +2827,19 @@ function QuoteDialog({
                 </option>
               ))}
             </select>
+            {contactOptions.length > 0 && <div className="space-y-2 pt-1">
+              <Label htmlFor="quote-contact">Persona de contacto</Label>
+              <select
+                id="quote-contact"
+                value={contact.contactId}
+                onChange={(e) => setContact(contactFor(client, e.target.value, savedContact))}
+                className="h-10 w-full rounded-md border bg-white px-3 text-sm"
+              >
+                {!contact.contactId && <option value="">Contacto principal del cliente</option>}
+                {contactOptions.map((option) => <option key={option.id} value={option.id}>{option.name}{option.role ? ` · ${option.role}` : ""}</option>)}
+              </select>
+              {contact.contactEmail || contact.contactPhone ? <p className="text-xs text-slate-500">{[contact.contactEmail, contact.contactPhone].filter(Boolean).join(" · ")}</p> : null}
+            </div>}
           </div>
           <FieldControlled
             label="Proyecto"
@@ -2762,6 +2865,7 @@ function QuoteDialog({
           </div>
           <FieldControlled label="Fecha de emisión" value={issueDate} onChange={setIssueDate} type="date" />
         </div>
+        {!quote && <TemplatePicker version={templatesVersion} onApply={requestTemplate} />}
         <div className="rounded-xl border bg-slate-50 p-4">
           <div className="mb-3 flex flex-col gap-2 sm:flex-row">
             <select
@@ -2822,8 +2926,9 @@ function QuoteDialog({
                     <TableCell data-label="Cantidad">
                       <Input
                         type="number"
-                        min="0.01"
-                        step="0.01"
+                        min="0"
+                        step="any"
+                        aria-label={`Cantidad de partida ${index + 1}`}
                         value={line.quantity}
                         onChange={(e) => updateLine(index, { quantity: Number(e.target.value) })}
                         className="w-full min-w-0 bg-white"
@@ -2846,6 +2951,7 @@ function QuoteDialog({
                         <Button type="button" variant="ghost" size="icon-xs" onClick={() => moveLine(index, -1)} disabled={index === 0} aria-label="Mover partida arriba"><ArrowUp /></Button>
                         <Button type="button" variant="ghost" size="icon-xs" onClick={() => moveLine(index, 1)} disabled={index === lines.length - 1} aria-label="Mover partida abajo"><ArrowDown /></Button>
                         <Button type="button" variant="ghost" size="icon-xs" onClick={() => duplicateLine(index)} aria-label="Duplicar partida"><Copy /></Button>
+                        {canSaveToLibrary && !line.sourceCatalogItemPublicId && <Button type="button" variant="ghost" size="icon-xs" title="Guardar en la biblioteca" aria-label={`Guardar partida ${index + 1} en la biblioteca`} onClick={() => setLibraryTarget({ kind: "line", rowId: line.rowId, draft: { name: line.name, detail: line.detail || "", unit: line.unit, unitCost: line.unitCost, unitPrice: line.unitPrice } })}><BookmarkPlus /></Button>}
                         <Button
                           type="button"
                           variant="ghost"
@@ -2868,8 +2974,20 @@ function QuoteDialog({
           )}
         </div>
         <BundlePicker currency={quoteCurrency} existing={lines} groupedCatalogIds={materialGroups.flatMap(g => g.materials.map(m => m.catalogItemPublicId))} onApply={copies => setLines(current => [...current, ...copies.map(line => ({ ...line, rowId: crypto.randomUUID() }))])} />
-        <MaterialGroupsEditor groups={materialGroups} onChange={setMaterialGroups} catalog={data.catalogItems.filter(item => !lines.some(line => line.sourceCatalogItemPublicId === item.publicId))} currency={quoteCurrency} economic={economic} />
+        <MaterialGroupsEditor onSaveToLibrary={canSaveToLibrary ? (group, material) => setLibraryTarget({ kind: "material", groupId: group.id, materialId: material.id, draft: { name: material.description, detail: material.specification, unit: material.unit, unitCost: material.unitCost, unitPrice: material.unitCost, supplier: material.supplier } }) : undefined} groups={materialGroups} onChange={setMaterialGroups} catalog={data.catalogItems.filter(item => !lines.some(line => line.sourceCatalogItemPublicId === item.publicId))} currency={quoteCurrency} economic={economic} />
         {materialCalculationError && <p role="alert" className="text-sm text-red-700">{materialCalculationError}</p>}
+        <SaveToLibraryDialog
+          draft={libraryTarget?.draft ?? null}
+          currency={quoteCurrency}
+          catalog={data.catalogItems}
+          onOpenChange={(next) => { if (!next) setLibraryTarget(null); }}
+          onSaved={(saved) => {
+            const target = libraryTarget;
+            if (target?.kind === "line") setLines((current) => current.map((line) => line.rowId === target.rowId ? { ...line, sourceCatalogItemPublicId: saved.publicId } : line));
+            if (target?.kind === "material") setMaterialGroups((current) => current.map((group) => group.id === target.groupId ? { ...group, materials: group.materials.map((item) => item.id === target.materialId ? { ...item, catalogItemPublicId: saved.publicId, code: item.code || saved.code } : item) } : group));
+            onLibraryChanged();
+          }}
+        />
         <div className="grid gap-4 md:grid-cols-[1fr_320px]">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Metric
@@ -2935,8 +3053,24 @@ function QuoteDialog({
             <div className="space-y-2 sm:col-span-2 lg:col-span-3"><Label>Observaciones comerciales</Label><textarea value={notes} onChange={(event) => setNotes(event.target.value)} className="min-h-20 w-full rounded-md border bg-white px-3 py-2 text-sm" /></div>
           </CardContent>
         </Card>
+        <SaveTemplateDialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen} online={online} suggestedName={project} buildContent={templateContent} onSaved={onTemplateSaved} />
+        <AlertDialog open={Boolean(pendingTemplate)} onOpenChange={(next) => { if (!next) setPendingTemplate(null); }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>¿Reemplazar el contenido por «{pendingTemplate?.name}»?</AlertDialogTitle>
+              <AlertDialogDescription>Las partidas, listas de materiales y condiciones de este borrador se reemplazarán por las de la plantilla. El cliente y el proyecto se mantienen.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Mantener mi borrador</AlertDialogCancel>
+              <AlertDialogAction onClick={() => { if (pendingTemplate) loadTemplate(pendingTemplate); setPendingTemplate(null); }}>Reemplazar con la plantilla</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => setTemplateDialogOpen(true)} disabled={!hasContent || Boolean(materialCalculationError)} className="sm:mr-auto">
+            <LayoutTemplate /> Guardar como plantilla
+          </Button>
+          <Button variant="outline" onClick={() => requestClose(false)}>
             Cancelar
           </Button>
           <Button
@@ -2954,7 +3088,19 @@ function QuoteDialog({
             {online ? (quote ? "Actualizar borrador" : "Guardar cotización") : "Guardar para sincronizar"}
           </Button>
         </DialogFooter>
-        </>}
+        <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>¿Descartar los cambios de esta cotización?</AlertDialogTitle>
+              <AlertDialogDescription>Todavía no están guardados. Si sale ahora, se perderán las partidas, listas y condiciones que ingresó.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Seguir editando</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={() => { setConfirmClose(false); onOpenChange(false); }}>Descartar cambios</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        </div>}
       </DialogContent>
     </Dialog>
   );
@@ -3557,7 +3703,7 @@ function InventoryPanel({ online, onQueued }: { online: boolean; onQueued(): voi
       <Dialog open={Boolean(adjusting)} onOpenChange={(open) => { if (!open) setAdjusting(null); }}><DialogContent><DialogHeader><DialogTitle>Ajustar existencia</DialogTitle><DialogDescription>El ajuste queda registrado; no reemplaza ni elimina movimientos anteriores.</DialogDescription></DialogHeader><div className="grid gap-3 sm:grid-cols-2"><FieldControlled label="Saldo físico" value={adjustQuantity} onChange={setAdjustQuantity} type="number" /><FieldControlled label="Stock mínimo" value={adjustMinimum} onChange={setAdjustMinimum} type="number" /><div className="sm:col-span-2"><FieldControlled label="Motivo obligatorio" value={adjustReason} onChange={setAdjustReason} placeholder="Conteo físico, merma o corrección documentada" /></div></div><DialogFooter><Button variant="outline" onClick={() => setAdjusting(null)}>Cancelar</Button><Button onClick={() => void saveAdjustment()} disabled={working || !online}>Guardar ajuste</Button></DialogFooter></DialogContent></Dialog>
       <Dialog open={Boolean(returning)} onOpenChange={(open) => { if (!open) setReturning(null); }}><DialogContent><DialogHeader><DialogTitle>Devolver material</DialogTitle><DialogDescription>La devolución repone existencias y conserva el vínculo con la orden.</DialogDescription></DialogHeader><div className="space-y-3"><FieldControlled label="Cantidad" value={returnQuantity} onChange={setReturnQuantity} type="number" /><FieldControlled label="Motivo" value={returnReason} onChange={setReturnReason} placeholder="Sobrante sin uso, cambio de alcance…" /></div><DialogFooter><Button variant="outline" onClick={() => setReturning(null)}>Cancelar</Button><Button onClick={() => void returnMaterial()} disabled={working || !online}><RotateCcw /> Confirmar devolución</Button></DialogFooter></DialogContent></Dialog>
       <Dialog open={Boolean(editingPurchase)} onOpenChange={(open) => { if (!open) setEditingPurchase(null); }}><DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl"><DialogHeader><DialogTitle>Preparar orden de compra · {editingPurchase?.number}</DialogTitle><DialogDescription>Seleccione el proveedor e ingrese los costos cotizados. La aprobación congelará estos valores.</DialogDescription></DialogHeader>{editingPurchase && <div className="space-y-4"><div className="grid gap-3 sm:grid-cols-3"><div className="space-y-2 sm:col-span-2"><Label>Proveedor</Label><select value={purchaseSupplier} onChange={(event) => { setPurchaseSupplier(event.target.value); const supplier = data.suppliers.find((item) => item.publicId === event.target.value); if (supplier) setPurchaseCurrency(supplier.currency); }} className="h-10 w-full rounded-md border bg-white px-3 text-sm"><option value="">Seleccione</option>{data.suppliers.filter((supplier) => supplier.active).map((supplier) => <option key={supplier.publicId} value={supplier.publicId}>{supplier.code} · {supplier.name}</option>)}</select></div><div className="space-y-2"><Label>Moneda</Label><select value={purchaseCurrency} onChange={(event) => setPurchaseCurrency(event.target.value)} className="h-10 w-full rounded-md border bg-white px-3 text-sm">{["CLP", "USD", "EUR", "UF"].map((currency) => <option key={currency}>{currency}</option>)}</select></div></div><div className="overflow-x-auto rounded-lg border"><Table><TableHeader><TableRow><TableHead>Partida</TableHead><TableHead className="text-right">Cantidad</TableHead><TableHead className="text-right">Costo unitario</TableHead><TableHead className="text-right">Total</TableHead></TableRow></TableHeader><TableBody>{editingPurchase.items.map((item) => { const unitCost = Number(purchaseCosts[item.publicId] || 0); return <TableRow key={item.publicId}><TableCell>{item.description}<div className="text-xs text-slate-500">{item.unit}</div></TableCell><TableCell className="text-right">{item.quantity}</TableCell><TableCell><Input type="number" min="0" step="0.01" value={purchaseCosts[item.publicId] || "0"} onChange={(event) => setPurchaseCosts((current) => ({ ...current, [item.publicId]: event.target.value }))} className="ml-auto w-36 text-right" /></TableCell><TableCell className="text-right font-medium">{money(item.quantity * unitCost, purchaseCurrency)}</TableCell></TableRow>; })}</TableBody></Table></div><div className="grid gap-3 sm:grid-cols-3"><FieldControlled label="Despacho neto" value={purchaseDispatch} onChange={setPurchaseDispatch} type="number" /><FieldControlled label="Descuento %" value={purchaseDiscount} onChange={setPurchaseDiscount} type="number" /><FieldControlled label="Impuesto %" value={purchaseTax} onChange={setPurchaseTax} type="number" /><div className="rounded-xl bg-slate-950 p-3 text-white"><div className="text-xs text-slate-400">Total orden</div><div className="text-xl font-bold text-amber-300">{money(editingTotals.total, purchaseCurrency)}</div></div></div><FieldControlled label="Notas al proveedor" value={purchaseNotes} onChange={setPurchaseNotes} placeholder="Plazo, despacho, referencia de oferta…" /></div>}<DialogFooter><Button variant="outline" onClick={() => setEditingPurchase(null)}>Cancelar</Button><Button onClick={() => void savePurchase()} disabled={working || !online || !purchaseSupplier}>Guardar para aprobación</Button></DialogFooter></DialogContent></Dialog>
-      <Dialog open={Boolean(receivingPurchase)} onOpenChange={(open) => { if (!open) setReceivingPurchase(null); }}><DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>Recepción parcial · {receivingPurchase?.number}</DialogTitle><DialogDescription>Registre solamente lo recibido físicamente. El saldo pendiente quedará abierto.</DialogDescription></DialogHeader>{receivingPurchase && <div className="space-y-4"><FieldControlled label="Factura o guía" value={receiptDocument} onChange={setReceiptDocument} placeholder="F-12345 / GD-456" /><div className="overflow-x-auto rounded-lg border"><Table><TableHeader><TableRow><TableHead>Partida</TableHead><TableHead className="text-right">Pendiente</TableHead><TableHead className="text-right">Recibir ahora</TableHead></TableRow></TableHeader><TableBody>{receivingPurchase.items.filter((item) => item.receivedQuantity < item.quantity).map((item) => { const pending = item.quantity - item.receivedQuantity; return <TableRow key={item.publicId}><TableCell>{item.description}<div className="text-xs text-slate-500">{item.unit}</div></TableCell><TableCell className="text-right">{pending}</TableCell><TableCell><Input type="number" min="0" max={pending} step="0.01" value={receiptLines[item.publicId] || "0"} onChange={(event) => setReceiptLines((current) => ({ ...current, [item.publicId]: event.target.value }))} className="ml-auto w-32 text-right" /></TableCell></TableRow>; })}</TableBody></Table></div></div>}<DialogFooter><Button variant="outline" onClick={() => setReceivingPurchase(null)}>Cancelar</Button><Button onClick={() => void receivePurchase()} disabled={working || !online}><PackageCheck /> Confirmar recepción</Button></DialogFooter></DialogContent></Dialog>
+      <Dialog open={Boolean(receivingPurchase)} onOpenChange={(open) => { if (!open) setReceivingPurchase(null); }}><DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>Recepción parcial · {receivingPurchase?.number}</DialogTitle><DialogDescription>Registre solamente lo recibido físicamente. El saldo pendiente quedará abierto.</DialogDescription></DialogHeader>{receivingPurchase && <div className="space-y-4"><FieldControlled label="Factura o guía" value={receiptDocument} onChange={setReceiptDocument} placeholder="F-12345 / GD-456" /><div className="overflow-x-auto rounded-lg border"><Table><TableHeader><TableRow><TableHead>Partida</TableHead><TableHead className="text-right">Pendiente</TableHead><TableHead className="text-right">Recibir ahora</TableHead></TableRow></TableHeader><TableBody>{receivingPurchase.items.filter((item) => item.receivedQuantity < item.quantity).map((item) => { const pending = item.quantity - item.receivedQuantity; return <TableRow key={item.publicId}><TableCell>{item.description}<div className="text-xs text-slate-500">{item.unit}</div></TableCell><TableCell className="text-right">{pending}</TableCell><TableCell><Input type="number" min="0" max={pending} step="any" value={receiptLines[item.publicId] || "0"} onChange={(event) => setReceiptLines((current) => ({ ...current, [item.publicId]: event.target.value }))} className="ml-auto w-32 text-right" /></TableCell></TableRow>; })}</TableBody></Table></div></div>}<DialogFooter><Button variant="outline" onClick={() => setReceivingPurchase(null)}>Cancelar</Button><Button onClick={() => void receivePurchase()} disabled={working || !online}><PackageCheck /> Confirmar recepción</Button></DialogFooter></DialogContent></Dialog>
       <Dialog open={Boolean(documentingPurchase)} onOpenChange={(open) => { if (!open) setDocumentingPurchase(null); }}><DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>Documentos · {documentingPurchase?.number}</DialogTitle><DialogDescription>Emisiones internas versionadas de la orden de compra.</DialogDescription></DialogHeader>{documentingPurchase && <DocumentsPanel entityType="purchase_order" entityPublicId={documentingPurchase.publicId} actor="SOLIS" canGenerate={online} blockedMessage="Conéctese para emitir la orden de compra." />}</DialogContent></Dialog>
     </div>
   );
@@ -4141,7 +4287,7 @@ function FieldExecutionPanel({
                 <div className="grid gap-3 rounded-xl border bg-white p-4 md:grid-cols-3">
                   <div className="space-y-2"><Label>Tipo</Label><select value={entryType} onChange={(event) => { const value = event.target.value as ExecutionEntryType; setEntryType(value); setEntryUnit(value === "hours" ? "h" : value === "note" ? "reg" : "un"); if (value === "note") setEntryQuantity("1"); }} className="h-10 w-full rounded-md border bg-white px-3 text-sm">{EXECUTION_ENTRY_TYPES.map((value) => <option key={value} value={value}>{ENTRY_LABELS[value]}</option>)}</select></div>
                   <div className="space-y-2 md:col-span-2"><Label>Descripción</Label><Input value={entryDescription} onChange={(event) => setEntryDescription(event.target.value)} placeholder={entryType === "hours" ? "Trabajo realizado" : "Material o servicio utilizado"} /></div>
-                  <div className="space-y-2"><Label>Cantidad</Label><Input type="number" min="0.01" step="0.01" value={entryQuantity} onChange={(event) => setEntryQuantity(event.target.value)} /></div>
+                  <div className="space-y-2"><Label>Cantidad</Label><Input type="number" min="0" step="any" value={entryQuantity} onChange={(event) => setEntryQuantity(event.target.value)} /></div>
                   <div className="space-y-2"><Label>Unidad</Label><Input value={entryUnit} onChange={(event) => setEntryUnit(event.target.value)} /></div>
                   <div className="space-y-2"><Label>Fecha</Label><Input type="date" value={entryDate} onChange={(event) => setEntryDate(event.target.value)} /></div>
                   {showFinancials && <div className="space-y-2"><Label>Costo unitario interno</Label><Input type="number" min="0" value={entryUnitCost} onChange={(event) => setEntryUnitCost(event.target.value)} /></div>}
@@ -4162,7 +4308,7 @@ function FieldExecutionPanel({
                   <div className="space-y-2 md:col-span-2"><Label>Material de inventario o biblioteca</Label><select value={requestCatalogItem} onChange={(event) => { const value = event.target.value; setRequestCatalogItem(value); const option = data?.requestOptions.find((item) => item.publicId === value); if (option) { setRequestDescription(option.name); setRequestUnit(option.unit); } }} className="h-10 w-full rounded-md border bg-white px-3 text-sm"><option value="">Material no catalogado / compra especial</option>{data?.requestOptions.map((item) => <option key={item.publicId} value={item.publicId}>{item.code} · {item.name} · disponible {item.available} {item.unit}</option>)}</select></div>
                   <div className="space-y-2"><Label>Descripción o especificación</Label><Input value={requestDescription} onChange={(event) => setRequestDescription(event.target.value)} placeholder="Modelo, medida o requisito técnico" /></div>
                   <div className="space-y-2"><Label>Fecha necesaria</Label><Input type="date" value={requestNeededDate} onChange={(event) => setRequestNeededDate(event.target.value)} /></div>
-                  <div className="space-y-2"><Label>Cantidad</Label><Input type="number" min="0.01" step="0.01" value={requestQuantity} onChange={(event) => setRequestQuantity(event.target.value)} /></div>
+                  <div className="space-y-2"><Label>Cantidad</Label><Input type="number" min="0" step="any" value={requestQuantity} onChange={(event) => setRequestQuantity(event.target.value)} /></div>
                   <div className="space-y-2"><Label>Unidad</Label><Input value={requestUnit} onChange={(event) => setRequestUnit(event.target.value)} /></div>
                   <div className="space-y-2"><Label>Justificación</Label><Input value={requestJustification} onChange={(event) => setRequestJustification(event.target.value)} placeholder="Motivo o condición detectada" /></div>
                   <div className="flex items-end md:col-span-3 md:justify-end"><Button onClick={() => void createMaterialRequest()} disabled={working}><PackagePlus /> Enviar solicitud</Button></div>

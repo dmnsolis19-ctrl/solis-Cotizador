@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { readFile, readdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const sqlite = new DatabaseSync(":memory:");
+for (const f of (await readdir(new URL("../drizzle", import.meta.url))).filter((f) => f.endsWith(".sql")).sort()) sqlite.exec(await readFile(new URL(`../drizzle/${f}`, import.meta.url), "utf8"));
+const state = globalThis.__solisContactTests = { owner: "owner@solis.test", permissions: ["clients.read", "clients.write", "quotes.read", "quotes.write", "catalog.write", "catalog.read"] };
+function statement(sql, values = []) {
+  const query = sqlite.prepare(sql);
+  const returnsRows = /^\s*select\b|\breturning\b/i.test(sql);
+  const result = () => { const results = returnsRows ? query.all(...values) : []; const run = returnsRows ? { changes: 0 } : query.run(...values); return { success: true, results, meta: { changes: Number(run.changes), last_row_id: Number(run.lastInsertRowid || 0) } }; };
+  return { bind: (...args) => statement(sql, args), all: async () => result(), run: async () => result(), raw: async () => query.all(...values).map((row) => Object.values(row)), first: async () => query.get(...values), _result: result };
+}
+state.env = { DB: { prepare: (sql) => statement(sql), batch: async (statements) => { sqlite.exec("BEGIN"); try { const results = statements.map((s) => s._result()); sqlite.exec("COMMIT"); return results; } catch (e) { sqlite.exec("ROLLBACK"); throw e; } } } };
+const vite = await createServer({ appType: "custom", configFile: false, root, resolve: { alias: [{ find: "@/lib/auth", replacement: "virtual:contact-auth" }, { find: "@", replacement: root }] }, server: { middlewareMode: true }, plugins: [{ name: "contact-bindings", resolveId(id) { if (["cloudflare:workers", "virtual:contact-auth"].includes(id)) return `\0${id}`; }, load(id) {
+  if (id === "\0cloudflare:workers") return "export const env = globalThis.__solisContactTests.env;";
+  if (id === "\0virtual:contact-auth") return `export class AuthorizationError extends Error { constructor(message, status) { super(message); this.status=status; } } export const authorizationResponse=e=>e instanceof AuthorizationError?Response.json({error:e.message},{status:e.status}):null; export async function requirePermission(p) { const s=globalThis.__solisContactTests;if(!s.permissions.includes(p)) throw new AuthorizationError('Sin permiso',403);return {ownerEmail:s.owner,user:{publicId:'user-test',name:'Test',email:'test@solis.test',role:'administrator'},permissions:s.permissions}; }`;
+} }] });
+after(async () => { await vite.close(); sqlite.close(); delete globalThis.__solisContactTests; });
+const load = (path) => vite.ssrLoadModule(path);
+const clientsRoute = await load("/app/api/clients/route.ts");
+const templatesRoute = await load("/app/api/quote-templates/route.ts");
+const contacts = await load("/lib/client-contacts.ts");
+const library = await load("/lib/library-draft.ts");
+const templates = await load("/lib/quote-templates.ts");
+const materials = await load("/lib/material-groups.ts");
+const req = (body, method = "POST", url = "https://solis.test/api") => new Request(url, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+const ok = async (response, code = 200) => { const body = await response.json(); assert.equal(response.status, code, JSON.stringify(body)); return body; };
+const person = (name, extra = {}) => ({ id: crypto.randomUUID(), name, role: "", email: "", phone: "", ...extra });
+
+test("a company keeps several contact people and they survive an edit that does not send them", async () => {
+  const publicId = crypto.randomUUID();
+  const peopleList = [person("Ana Pérez", { role: "Jefa de mantención", email: "ana@empresa.cl" }), person("Luis Soto", { phone: "+56911112222" })];
+  const created = await ok(await clientsRoute.POST(req({ publicId, name: "Empresa X", contactName: "María Gómez", email: "maria@empresa.cl", contacts: peopleList })), 201);
+  assert.equal(created.client.contactName, "María Gómez");
+  assert.deepEqual(contacts.readClientContacts(created.client.payloadJson).map((c) => c.name), ["Ana Pérez", "Luis Soto"]);
+  // An older offline operation has no `contacts`: it must not erase the people.
+  const updated = await ok(await clientsRoute.PATCH(req({ publicId, name: "Empresa X SpA", contactName: "María Gómez", expectedUpdatedAt: created.client.updatedAt }, "PATCH")));
+  assert.equal(updated.client.name, "Empresa X SpA");
+  assert.equal(contacts.readClientContacts(updated.client.payloadJson).length, 2);
+  // Sending an explicit list replaces it, including emptying it.
+  const emptied = await ok(await clientsRoute.PATCH(req({ publicId, name: "Empresa X SpA", contacts: [], expectedUpdatedAt: updated.client.updatedAt }, "PATCH")));
+  assert.equal(contacts.readClientContacts(emptied.client.payloadJson).length, 0);
+});
+
+test("contact people are validated", async () => {
+  const bad = await clientsRoute.POST(req({ name: "Empresa Y", contacts: [person("Z", { email: "no-es-correo" })] }));
+  assert.equal(bad.status, 400);
+  const tooMany = await clientsRoute.POST(req({ name: "Empresa Z", contacts: Array.from({ length: 26 }, (_, i) => person(`Persona ${i}`)) }));
+  assert.equal(tooMany.status, 400);
+});
+
+test("contact selector lists the primary contact first, then the other people", () => {
+  const options = contacts.allClientContacts({ contactName: "María", email: "m@x.cl", phone: "1", contacts: [person("Ana")] });
+  assert.deepEqual(options.map((o) => o.name), ["María", "Ana"]);
+  assert.equal(options[0].id, contacts.PRIMARY_CONTACT_ID);
+  assert.deepEqual(contacts.allClientContacts({ contactName: "", contacts: [person("Solo")] }).map((o) => o.name), ["Solo"]);
+  assert.deepEqual(contacts.allClientContacts(undefined), []);
+});
+
+test("the PDF addresses the contact chosen for the quote and falls back to the company data", () => {
+  const client = { name: "Empresa X", contactName: "María", email: "maria@x.cl", phone: "100" };
+  const chosen = JSON.stringify({ contactId: "a", contactName: "Ana Pérez", contactRole: "Jefa", contactEmail: "ana@x.cl", contactPhone: "" });
+  const result = contacts.clientForQuotePdf(client, chosen);
+  assert.equal(result.contactName, "Ana Pérez (Jefa)");
+  assert.equal(result.email, "ana@x.cl");
+  assert.equal(result.phone, "100");
+  assert.equal(contacts.clientForQuotePdf(client, "{}"), client);
+  assert.equal(contacts.clientForQuotePdf(client, "no es json"), client);
+  assert.equal(contacts.clientForQuotePdf(undefined, chosen), undefined);
+});
+
+test("manual lines get the next free MAN- code and similar library items are detected", () => {
+  assert.equal(library.nextManualCode([]), "MAN-001");
+  assert.equal(library.nextManualCode(["MAN-001", "man-009", "ABC-777", "MAN-X"]), "MAN-010");
+  const items = [{ name: "Cable 3x2,5 mm", unit: "m", currency: "CLP", code: "A" }];
+  assert.equal(library.findSimilarLibraryItem(items, { name: " cable 3X2,5 MM ", unit: "M" }, "CLP")?.code, "A");
+  assert.equal(library.findSimilarLibraryItem(items, { name: "Cable 3x2,5 mm", unit: "un" }, "CLP"), undefined);
+  assert.equal(library.findSimilarLibraryItem(items, { name: "Cable 3x2,5 mm", unit: "m" }, "USD"), undefined);
+});
+
+const content = (overrides = {}) => ({ currency: "CLP", taxPercent: 19, paymentTerms: "50% anticipo", items: [{ name: "Mantención mensual", detail: "Visita técnica", quantity: 1, unit: "mes", unitCost: 80000, unitPrice: 150000 }], materialGroups: [], ...overrides });
+
+test("a quote can be saved as a template, listed, loaded, renamed and deleted", async () => {
+  const created = await ok(await templatesRoute.POST(req({ name: "Mantención mensual", description: "Contratos de mantención", content: content() })), 201);
+  const publicId = created.template.publicId;
+  const list = await ok(await templatesRoute.GET(req(undefined, "GET", "https://solis.test/api/quote-templates")));
+  assert.equal(list.templates.length, 1);
+  assert.deepEqual({ name: list.templates[0].name, lineCount: list.templates[0].lineCount, currency: list.templates[0].currency }, { name: "Mantención mensual", lineCount: 1, currency: "CLP" });
+  assert.equal(list.templates[0].content, undefined, "summaries stay light");
+  const detail = await ok(await templatesRoute.GET(req(undefined, "GET", `https://solis.test/api/quote-templates?publicId=${publicId}`)));
+  assert.equal(detail.template.content.items[0].unitPrice, 150000);
+  assert.equal(detail.template.content.paymentTerms, "50% anticipo");
+  assert.equal(JSON.stringify(detail).includes("clientPublicId"), false, "a template never carries a client");
+  await ok(await templatesRoute.POST(req({ publicId, name: "Mantención mensual v2", content: content({ validityDays: 30 }) })));
+  assert.equal((await ok(await templatesRoute.GET(req(undefined, "GET", "https://solis.test/api/quote-templates")))).templates[0].name, "Mantención mensual v2");
+  await ok(await templatesRoute.DELETE(req(undefined, "DELETE", `https://solis.test/api/quote-templates?publicId=${publicId}`)));
+  assert.equal((await ok(await templatesRoute.GET(req(undefined, "GET", "https://solis.test/api/quote-templates")))).templates.length, 0);
+  assert.equal((await templatesRoute.GET(req(undefined, "GET", `https://solis.test/api/quote-templates?publicId=${publicId}`))).status, 404);
+  assert.equal((await templatesRoute.DELETE(req(undefined, "DELETE", `https://solis.test/api/quote-templates?publicId=${publicId}`))).status, 404);
+});
+
+test("templates reject empty content, repeated names and users without permission", async () => {
+  assert.equal((await templatesRoute.POST(req({ name: "Vacía", content: content({ items: [] }) }))).status, 400);
+  await ok(await templatesRoute.POST(req({ name: "Única", content: content() })), 201);
+  assert.equal((await templatesRoute.POST(req({ name: " única ", content: content() }))).status, 409);
+  const previous = state.permissions; state.permissions = ["quotes.read"];
+  assert.equal((await templatesRoute.POST(req({ name: "Sin permiso", content: content() }))).status, 403);
+  assert.equal((await templatesRoute.DELETE(req(undefined, "DELETE", `https://solis.test/api/quote-templates?publicId=${crypto.randomUUID()}`))).status, 403);
+  state.permissions = previous;
+});
+
+test("templates from other owners and legacy imported rows are never offered", async () => {
+  sqlite.prepare("INSERT INTO quote_templates(public_id,owner_email,name,active,payload_json,updated_at) VALUES (?,?,?,?,?,?)").run("other-owner-template", "otra@empresa.cl", "Ajena", 1, JSON.stringify({ kind: templates.TEMPLATE_KIND, content: content() }), new Date().toISOString());
+  sqlite.prepare("INSERT INTO quote_templates(public_id,owner_email,name,active,payload_json,updated_at) VALUES (?,?,?,?,?,?)").run("legacy-template", state.owner, "Importada antigua", 1, JSON.stringify({ name: "Importada antigua", items: [] }), new Date().toISOString());
+  const names = (await ok(await templatesRoute.GET(req(undefined, "GET", "https://solis.test/api/quote-templates")))).templates.map((t) => t.name);
+  assert.deepEqual(names, ["Única"]);
+  assert.equal((await templatesRoute.GET(req(undefined, "GET", "https://solis.test/api/quote-templates?publicId=other-owner-template"))).status, 404);
+  assert.equal((await templatesRoute.DELETE(req(undefined, "DELETE", `https://solis.test/api/quote-templates?publicId=${crypto.randomUUID()}`))).status, 404);
+});
+
+test("using a template creates fresh identities so two quotes never share list or material ids", () => {
+  const group = { id: crypto.randomUUID(), title: "Tablero", customerTitle: "Tablero", detail: "", pricingMode: "cost", pricingPercent: 0, salePrice: 0, materials: [{ id: crypto.randomUUID(), catalogItemPublicId: "", code: "", description: "Interruptor", specification: "", brand: "", quantity: 2, unit: "un", unitCost: 1000, priceStatus: "pending", supplier: "", priceDate: "" }] };
+  const copy = templates.instantiateMaterialGroups([group]);
+  assert.notEqual(copy[0].id, group.id);
+  assert.notEqual(copy[0].materials[0].id, group.materials[0].id);
+  assert.equal(copy[0].materials[0].description, "Interruptor");
+  assert.equal(copy[0].materials[0].quantity, 2);
+});
+
+test("the supplier list includes hand-typed lines and reads as a simple numbered list", () => {
+  assert.equal(materials.manualItemsAsGroup([]), null);
+  assert.equal(materials.manualItemsAsGroup([{ name: "x", quantity: 1, unit: "un" }]), null, "names shorter than 2 characters are ignored");
+  const manual = materials.manualItemsAsGroup([{ name: "Cable 3x2,5", detail: "Libre de halógenos", quantity: 100, unit: "m" }, { name: "Canalización", quantity: 0, unit: "m" }]);
+  assert.equal(manual.materials.length, 1, "zero quantities are left out");
+  const rows = materials.supplierMaterials([manual]);
+  const text = materials.supplierText(rows);
+  assert.equal(text, "1. Cable 3x2,5: 100 m\n   Libre de halógenos");
+  assert.ok(!JSON.stringify(rows).includes("unitCost"), "no costs reach the supplier");
+});
+
+test("quantity fields step by whole numbers instead of 1.01, 1.02", async () => {
+  const files = await Promise.all(["app/cotizador-app.tsx", "components/material-groups-editor.tsx", "components/catalog-bundles-panel.tsx", "components/metalcon-panel.tsx", "components/supplier-comparison-panel.tsx"].map((f) => readFile(new URL(`../${f}`, import.meta.url), "utf8")));
+  for (const source of files) {
+    // min must not be a fraction: it is the base the browser adds the step to.
+    assert.doesNotMatch(source, /min="0\.0*1"[^>]*step="0\.01"[^>]*value=\{(line\.quantity|entryQuantity|requestQuantity)/);
+    assert.doesNotMatch(source, /step="0\.01"[^>]*value=\{(line\.quantity|entryQuantity|requestQuantity|receiptLines)/);
+  }
+  assert.match(files[0], /min="0"\s+step="any"\s+aria-label=\{`Cantidad de partida/);
+});
+
+test("the discard guard tracks edits in a ref so the first keystroke is never swallowed", async () => {
+  const app = await readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8");
+  assert.match(app, /const touched = useRef\(false\)/);
+  assert.match(app, /onInputCapture=\{\(\) => \{ touched\.current = true; \}\}/);
+  assert.doesNotMatch(app, /onInputCapture=\{\(\) => setTouched/);
+  assert.match(app, /¿Descartar los cambios de esta cotización\?/);
+});

@@ -9,12 +9,19 @@ import { calculateQuote } from "@/lib/pricing";
 import { composeQuoteLines, materialGroupsSchema, readMaterialGroups } from "@/lib/material-groups";
 import { documentScope, reserveDocumentSequence } from "@/lib/sequences";
 import { businessYear } from "@/lib/dates";
+import { quoteContactFromPayload } from "@/lib/client-contacts";
 
 const quoteSchema = z.object({
   publicId: z.string().uuid().optional(),
   number: z.string().trim().optional(),
   clientPublicId: z.string().max(120).default(""),
   clientName: z.string().trim().min(2).max(180),
+  // Snapshot of the contact person chosen for this quote (see lib/client-contacts).
+  contactId: z.string().trim().max(80).default(""),
+  contactName: z.string().trim().max(180).default(""),
+  contactRole: z.string().trim().max(120).default(""),
+  contactEmail: z.string().trim().max(254).default(""),
+  contactPhone: z.string().trim().max(60).default(""),
   project: z.string().trim().min(2).max(240),
   issueDate: z.string().date(),
   currency: z.enum(["CLP", "USD", "EUR", "UF"]).default("CLP"),
@@ -96,6 +103,7 @@ export async function GET(request: Request) {
         unitPrice: Number(item.unitPrice),
       })),
       materialGroups: readMaterialGroups(quote.payloadJson),
+      contact: quoteContactFromPayload(payload),
       manualItems: Array.isArray(payload.manualItems) ? payload.manualItems : items.map((item) => ({ name: item.name, detail: item.detail, quantity: Number(item.quantity), unit: item.unit, unitCost: Number(item.unitCost), unitPrice: Number(item.unitPrice) })),
       commercial: {
         taxPercent: Number(payload.taxPercent ?? payload.tax_percent ?? 19),

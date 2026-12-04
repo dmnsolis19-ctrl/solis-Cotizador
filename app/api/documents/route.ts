@@ -7,6 +7,7 @@ import { writeAuditEvent } from "@/lib/audit";
 import { AuthorizationError, authorizationResponse, requirePermission } from "@/lib/auth";
 import { buildClosureReportPdf, buildCollectionDocumentPdf, buildPurchaseOrderPdf, buildQuotePdf, buildWorkOrderPdf } from "@/lib/pdf-documents";
 import { canAccessWorkOrder } from "@/lib/work-orders";
+import { clientForQuotePdf } from "@/lib/client-contacts";
 
 const requestSchema = z.object({
   entityType: z.enum(["quote", "work_order", "purchase_order", "closure_report", "collection_document"]),
@@ -115,7 +116,7 @@ export async function POST(request: Request) {
       if (!quote.locked) return Response.json({ error: "Congele la versión antes de emitir su PDF controlado." }, { status: 409 });
       const items = await db.select().from(quoteItems).where(and(eq(quoteItems.ownerEmail, ownerEmail), eq(quoteItems.quotePublicId, quote.publicId))).orderBy(quoteItems.position);
       const clientRows = quote.clientPublicId ? await db.select().from(clients).where(and(eq(clients.ownerEmail, ownerEmail), eq(clients.publicId, quote.clientPublicId))).limit(1) : [];
-      bytes = buildQuotePdf({ company, client: clientRows[0], quote, items });
+      bytes = buildQuotePdf({ company, client: clientForQuotePdf(clientRows[0], quote.payloadJson), quote, items });
       documentNumber = quote.number;
       revision = quote.revision;
       quotePublicId = quote.publicId;
