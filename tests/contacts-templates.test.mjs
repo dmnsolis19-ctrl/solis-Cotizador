@@ -214,3 +214,72 @@ test("offer comparison keeps drafts per quote on the device and can copy the win
   assert.match(src, /Copiar pedido a la mejor oferta/);
   assert.match(await readFile(new URL("../components/quote-materials-panel.tsx", import.meta.url), "utf8"), /quotePublicId=\{quotePublicId\}/);
 });
+
+test("daily digest lists expiring, expired and follow-up offers and stays silent when empty", async () => {
+  const { buildDigest } = await load("/lib/expiry-digest.ts");
+  const q = (publicId, issueDate, validityDays, status = "Enviada") => ({ publicId, rootPublicId: publicId, number: `N-${publicId}`, revision: 1, clientPublicId: "c", clientName: "Cliente\nSA", project: "P", issueDate, status, currency: "CLP", netSubtotal: "1", total: "1", updatedAt: issueDate, payloadJson: JSON.stringify({ validityDays }) });
+  const today = "2026-03-20";
+  const digest = buildDigest([q("A", "2026-03-10", 12), q("B", "2026-03-01", 10), q("C", "2026-01-01", 10), q("D", "2026-03-19", 30), q("E", "2026-03-10", 12, "Borrador")], [], today, "SOLIS");
+  assert.deepEqual(digest.expiring.map((i) => i.number), ["N-A"]);
+  assert.deepEqual(digest.expired.map((i) => i.number), ["N-B"]);      // C venció hace más de 14 días: no se repite
+  assert.equal(digest.followups.length, 3);                              // A, B y C llevan 7+ días sin novedades
+  assert.match(digest.text, /Ofertas por vencer \(1\)/);
+  assert.doesNotMatch(digest.text, /Cliente\nSA/);
+  assert.equal(buildDigest([q("D", "2026-03-19", 30)], [], today).isEmpty, true);
+});
+
+test("daily digest job sends only to owners with an alert email, once per day, without secrets", async () => {
+  const { runDailyDigest } = await load("/lib/digest-job.ts");
+  const now = "2026-03-01T00:00:00.000Z";
+  sqlite.exec(`INSERT INTO app_settings (owner_email, company_json, updated_at) VALUES ('a@x.cl', '{"alert_email":"avisos@x.cl","commercial_name":"Empresa A"}', '${now}'), ('b@x.cl', '{}', '${now}'), ('c@x.cl', '{"alert_email":"vacio@x.cl"}', '${now}')`);
+  const quote = (owner, id) => sqlite.prepare(`INSERT INTO quotes (public_id, owner_email, number, root_public_id, client_name, project, issue_date, status, payload_json) VALUES (?, ?, ?, ?, 'Cliente', 'Proyecto', '2026-03-10', 'Enviada', '{"validityDays":12}')`).run(id, owner, `COT-${id}`, id);
+  quote("a@x.cl", "q1"); quote("b@x.cl", "q2");
+  const sent = [];
+  const send = async (message, key) => { sent.push({ message, key }); return { messageId: "1" }; };
+  const results = await runDailyDigest({ send, ready: () => true, date: "2026-03-20" });
+  assert.deepEqual(results.map((r) => `${r.owner}:${r.status}`).sort(), ["a@x.cl:sent", "c@x.cl:empty"]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].message.to, "avisos@x.cl");
+  assert.equal(sent[0].key, "digest-a@x.cl-2026-03-20");
+  assert.match(sent[0].message.text, /COT-q1/);
+  assert.doesNotMatch(sent[0].message.text, /COT-q2/);                  // nunca mezcla cuentas
+  assert.deepEqual(await runDailyDigest({ send, ready: () => false, date: "2026-03-20" }), []);
+  const failing = await runDailyDigest({ send: async () => { throw new Error("sin servicio"); }, ready: () => true, date: "2026-03-21" });
+  assert.equal(failing.find((r) => r.owner === "a@x.cl").status, "failed");
+});
+
+test("client import previews rows: validates RUT and email, flags duplicates and rejects bad files", async () => {
+  const { previewClientImport, clientImportTemplateCsv } = await load("/lib/client-import.ts");
+  const table = [["Razón Social", "RUT", "Contacto", "Email", "Fono"],
+    ["Empresa Nueva SpA", "76.123.456-0", "Ana", "ana@x.cl", "+56 9 1"],
+    ["Empresa Uno", "12.345.678-5", "", "", ""],
+    ["Mala SA", "12.345.678-9", "", "no-es-correo", ""],
+    ["Empresa Nueva SpA", "76.123.456-0", "", "", ""],
+    ["", "", "", "", ""]];
+  const rows = previewClientImport(table, [{ taxId: "12.345.678-5", name: "Empresa Uno" }]);
+  assert.equal(rows[0].errors.length, 0);
+  assert.equal(rows[0].duplicate, false);
+  assert.equal(rows[1].duplicate, true);            // ya existe por RUT
+  assert.equal(rows[2].errors.length, 2);           // RUT y correo inválidos
+  assert.equal(rows[3].duplicate, true);            // repetido dentro del mismo archivo
+  assert.ok(rows[4].errors.length);                 // sin nombre
+  assert.throws(() => previewClientImport([["foo"], ["x"]], []), /nombre/);
+  assert.throws(() => previewClientImport([["nombre"]], []), /filas/);
+  assert.match(clientImportTemplateCsv(), /"nombre";"rut"/);
+});
+
+test("automatic pricing computes markup or margin from cost and never prices a free line", async () => {
+  const { priceFromCost, calculateQuote } = await load("/lib/pricing.ts");
+  assert.equal(priceFromCost(100, "markup", 25), 125);
+  assert.equal(priceFromCost(0, "markup", 25), 0);
+  assert.equal(priceFromCost(75, "margin", 25), 100);
+  assert.equal(priceFromCost(100, "margin", 100), 0);
+  // con gastos generales y descuento el margen sobre la venta se mantiene en el resultado
+  const economic = { overheadPercent: 10, contingencyPercent: 5, targetMarginPercent: 25, discountPercent: 0, taxPercent: 19, roundingMultiple: 1 };
+  const price = priceFromCost(1000, "margin", 30, economic);
+  const calc = calculateQuote([{ name: "x", detail: "", quantity: 1, unit: "un", unitCost: 1000, unitPrice: price }], economic);
+  assert.ok(Math.abs(calc.marginPercent - 30) < 0.5, `margen ${calc.marginPercent}`);
+  const dialog = await readFile(new URL("../components/quote-dialog.tsx", import.meta.url), "utf8");
+  assert.match(dialog, /está bajo el objetivo/);
+  assert.match(dialog, /Calcular precios faltantes/);
+});
