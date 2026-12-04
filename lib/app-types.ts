@@ -1,0 +1,237 @@
+import type { QuoteLine } from "@/lib/pricing";
+import type { AppRole, Permission } from "@/lib/permissions";
+import type { MaterialGroup } from "@/lib/material-groups";
+import type { ClientContact, QuoteContact } from "@/lib/client-contacts";
+import type { ExecutionActivity, ExecutionEntry, MaterialRequest } from "@/lib/order-execution";
+
+// Data shapes shared by the main screen and its panels.
+export type Client = {
+  publicId: string;
+  name: string;
+  taxId: string;
+  contactName: string;
+  email: string;
+  phone: string;
+  address: string;
+  businessActivity?: string; commune?: string; city?: string;
+  contacts?: ClientContact[];
+  updatedAt: string;
+};
+export type CatalogItem = {
+  publicId: string;
+  code: string;
+  type: string;
+  category: string;
+  name: string;
+  description: string;
+  unit: string;
+  unitCost: string;
+  unitPrice: string;
+  currency: string;
+  supplier: string;
+  reference?: string;
+  updatedAt?: string;
+  payloadJson?: string;
+};
+export type Quote = {
+  publicId: string;
+  number: string;
+  rootPublicId: string;
+  parentPublicId: string;
+  clientPublicId: string;
+  clientName: string;
+  project: string;
+  issueDate: string;
+  status: string;
+  currency: string;
+  total: string;
+  netSubtotal: string;
+  internalCost: string;
+  estimatedProfit: string;
+  marginPercent: string;
+  revision: number;
+  locked: boolean;
+  lockedAt: string;
+  approvedAt: string;
+  approvedBy: string;
+  approvalNotes: string;
+  updatedAt: string;
+  payloadJson?: string;
+};
+export type QuoteDetail = {
+  quote: Quote;
+  contact?: QuoteContact;
+  items: QuoteLine[];
+  manualItems?: QuoteLine[];
+  materialGroups: MaterialGroup[];
+  commercial: {
+    taxPercent: number;
+    overheadPercent: number;
+    contingencyPercent: number;
+    targetMarginPercent: number;
+    discountPercent: number;
+    roundingMultiple: number;
+    validityDays: number;
+    paymentTerms: string;
+    deliveryTerms: string;
+    notes: string;
+    technicalValidation: string;
+    scopeExclusions: string;
+  };
+};
+export type WorkOrder = {
+  publicId: string;
+  number: string;
+  quotePublicId: string;
+  clientName: string;
+  project: string;
+  status: string;
+  responsible: string;
+  assignedUserPublicId: string;
+  assignedUserEmail: string;
+  priority: "Baja" | "Normal" | "Alta" | "Urgente";
+  dueDate: string;
+  assignmentUpdatedAt: string;
+  createdDate: string;
+  currency: string;
+  approvedSale: string;
+  plannedStart: string;
+  plannedEnd: string;
+  notes: string;
+  closedAt: string;
+  closedBy: string;
+  closureNotes: string;
+  budgetedCost: string;
+  actualCost: string;
+  actualProfit: string;
+  actualMarginPercent: string;
+};
+export type UserNotification = {
+  publicId: string;
+  type: string;
+  title: string;
+  message: string;
+  entityType: string;
+  entityPublicId: string;
+  readAt: string;
+  createdAt: string;
+};
+export type WorkEvidence = {
+  publicId: string;
+  fileName: string;
+  contentType: string;
+  byteSize: number;
+  caption: string;
+  createdBy: string;
+  createdAt: string;
+};
+export type WorkSignoff = {
+  publicId: string;
+  customerName: string;
+  customerRole: string;
+  notes: string;
+  signedAt: string;
+  createdBy: string;
+};
+export type ExecutionData = {
+  activities: ExecutionActivity[];
+  entries: ExecutionEntry[];
+  evidence: WorkEvidence[];
+  signoffs: WorkSignoff[];
+  materialRequests: MaterialRequest[];
+  requestOptions: MaterialRequestOption[];
+  metrics: {
+    progressPercent: number;
+    requiredActivities: number;
+    completedRequired: number;
+    hours: number;
+    materialEntries: number;
+    realCost: number;
+  };
+  showFinancials: boolean;
+  canApproveMaterials: boolean;
+  canManageTemplates: boolean;
+};
+export type MaterialRequestOption = { publicId: string; code: string; name: string; unit: string; available: number };
+export type FieldTemplate = {
+  publicId: string;
+  name: string;
+  category: string;
+  description: string;
+  activities: Array<{ publicId: string; title: string; required: boolean; defaultNotes: string }>;
+};
+export type InventoryWarehouse = { publicId: string; code: string; name: string; location: string; active: boolean; isDefault: boolean };
+export type InventoryBalance = { publicId: string; warehousePublicId: string; catalogItemPublicId: string; itemCode: string; itemName: string; unit: string; quantity: number; reservedQuantity: number; minimumQuantity: number; averageUnitCost: number; inventoryValue: number; updatedAt: string };
+export type InventoryAllocation = { publicId: string; materialRequestPublicId: string; materialRequestItemPublicId: string; warehousePublicId: string; catalogItemPublicId: string; requestedQuantity: number; reservedQuantity: number; issuedQuantity: number; returnedQuantity: number; issueUnitCost: number; status: string };
+export type InventoryRequest = MaterialRequest & { workOrderPublicId: string; order?: { publicId: string; number: string; clientName: string; project: string }; allocations: InventoryAllocation[] };
+export type Supplier = { publicId: string; code: string; name: string; taxId: string; contactName: string; email: string; phone: string; address: string; paymentTerms: string; currency: string; active: boolean };
+export type PurchaseItem = { publicId: string; catalogItemPublicId: string; description: string; quantity: number; unit: string; unitCost: number; lineTotal: number; receivedQuantity: number };
+export type PurchaseRequest = { updatedAt?: string; dispatchNet?: number | string; publicId: string; number: string; materialRequestPublicId: string; workOrderPublicId: string; warehousePublicId: string; status: string; supplierPublicId: string; supplier: string; currency: string; discountPercent: number; taxPercent: number; subtotal: number; discountAmount: number; netSubtotal: number; taxAmount: number; total: number; notes: string; approvedBy: string; approvedAt: string; orderedAt: string; createdAt: string; order?: { publicId: string; number: string; clientName: string; project: string }; items: PurchaseItem[] };
+export type InventoryMovement = { publicId: string; warehousePublicId: string; catalogItemPublicId: string; movementType: string; quantity: number; stockBefore: number; stockAfter: number; reservedBefore: number; reservedAfter: number; reference: string; reason: string; actor: string; createdAt: string };
+export type InventoryCatalogOption = { currency?: string; publicId: string; code: string; name: string; unit: string; type: string; unitCost: number };
+export type InventoryData = { warehouses: InventoryWarehouse[]; balances: InventoryBalance[]; movements: InventoryMovement[]; materialRequests: InventoryRequest[]; purchases: PurchaseRequest[]; suppliers: Supplier[]; catalogItems: InventoryCatalogOption[]; canManage: boolean; canManagePurchases: boolean; canApprovePurchases: boolean; canDocumentPurchases: boolean };
+export type BillingPayment = { publicId: string; paymentDate: string; amount: number; method: string; reference: string; notes: string; recordedBy: string; createdAt: string };
+export type BillingDocument = { publicId: string; number: string; workOrderPublicId: string; quotePublicId: string; clientName: string; project: string; concept: string; status: string; currency: string; issueDate: string; dueDate: string; netAmount: number; taxPercent: number; taxAmount: number; totalAmount: number; paidAmount: number; balance: number; notes: string; issuedAt: string; voidReason: string; payments: BillingPayment[] };
+export type BillingOrder = { publicId: string; number: string; quotePublicId: string; clientName: string; project: string; currency: string; approvedSale: number; committedNet: number; availableNet: number; status: string };
+export type BillingSummary = { billed: number; collected: number; receivable: number; overdue: number };
+export type BillingData = { documents: BillingDocument[]; orders: BillingOrder[]; summaryByCurrency: Record<string, BillingSummary>; canManage: boolean; canRecordPayments: boolean; canDocument: boolean; notice: string };
+export type QuoteEvent = {
+  publicId: string;
+  quotePublicId: string;
+  eventType: string;
+  actor: string;
+  detail: string;
+  createdAt: string;
+};
+export type DocumentSnapshot = {
+  publicId: string;
+  entityType: "quote" | "work_order" | "purchase_order" | "closure_report" | "collection_document";
+  entityPublicId: string;
+  documentNumber: string;
+  revision: number;
+  version: number;
+  fileName: string;
+  byteSize: number;
+  sha256: string;
+  createdBy: string;
+  createdAt: string;
+};
+export type AppUser = {
+  publicId: string;
+  email: string;
+  name: string;
+  role: AppRole;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type AuditEvent = {
+  publicId: string;
+  actorEmail: string;
+  actorName: string;
+  actorRole: AppRole;
+  action: string;
+  entityType: string;
+  entityPublicId: string;
+  detailJson: string;
+  createdAt: string;
+};
+export type SessionInfo = {
+  user: { publicId: string; email: string; name: string; role: AppRole };
+  permissions: Permission[];
+};
+export type DashboardData = {
+  company: Record<string, unknown>;
+  economicSettings: Record<string, unknown>;
+  clients: Client[];
+  catalogItems: CatalogItem[];
+  quotes: Quote[];
+  workOrders: WorkOrder[];
+  quoteEvents: QuoteEvent[];
+  sourceSchemaVersion: number;
+  settingsUpdatedAt: string;
+  session: SessionInfo;
+};
+export type Section =
+  "dashboard" | "quotes" | "clients" | "catalog" | "orders" | "profitability" | "billing" | "inventory" | "users" | "audit" | "settings";
+

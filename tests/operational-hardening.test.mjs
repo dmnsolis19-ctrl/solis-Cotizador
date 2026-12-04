@@ -26,10 +26,12 @@ test("reserves document numbers atomically and ships the sequence migration", as
 });
 
 test("edits only unlocked quote drafts with optimistic concurrency", async () => {
-  const [route, app] = await Promise.all([
+  const [route, main, dialogs] = await Promise.all([
     readFile(new URL("../app/api/quotes/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../components/record-dialogs.tsx", import.meta.url), "utf8"),
   ]);
+  const app = main + dialogs;
   assert.match(route, /export async function PATCH/);
   assert.match(route, /expectedUpdatedAt/);
   assert.match(route, /Solo puede editar una versión en estado Borrador/);

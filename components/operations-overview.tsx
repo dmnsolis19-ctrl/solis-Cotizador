@@ -1,15 +1,16 @@
 "use client";
 import { Button } from '@/components/ui/button';
-import { commercialOverview, quoteValidity, validityLabel, type CommercialQuote } from '@/lib/commercial-overview';
+import { commercialOverview, followupDue, FOLLOWUP_AFTER_DAYS, quoteValidity, validityLabel, type CommercialQuote, type FollowupEvent } from '@/lib/commercial-overview';
 import { isOrderDueSoon, isOrderOverdue } from '@/lib/work-orders';
 
 type OperationOrder = { publicId: string; number: string; project: string; clientName: string; status: string; dueDate: string; plannedEnd: string; closedAt: string };
 const amount = (value: number, currency: string) => value.toLocaleString('es-CL', { maximumFractionDigits: currency === 'CLP' ? 0 : 4 });
-export function OperationsOverview<Q extends CommercialQuote, O extends OperationOrder>({ quotes, orders, canReadQuotes, canReadOrders, onQuote, onOrder, onQuotes, onOrders }: {
-  quotes: Q[]; orders: O[]; canReadQuotes: boolean; canReadOrders: boolean;
+export function OperationsOverview<Q extends CommercialQuote, O extends OperationOrder>({ quotes, orders, events = [], canReadQuotes, canReadOrders, onQuote, onOrder, onQuotes, onOrders }: {
+  quotes: Q[]; orders: O[]; events?: FollowupEvent[]; canReadQuotes: boolean; canReadOrders: boolean;
   onQuote?: (quote: Q) => void; onOrder?: (order: O) => void; onQuotes(): void; onOrders(): void;
 }) {
   const overview = commercialOverview(canReadQuotes ? quotes : []);
+  const followups = canReadQuotes ? followupDue(quotes, events) : [];
   const pendingQuotes = [...overview.expired, ...overview.expiring].sort((a, b) => quoteValidity(a).expiresOn.localeCompare(quoteValidity(b).expiresOn));
   const pendingOrders = canReadOrders ? orders.filter(order => !order.closedAt && (isOrderOverdue(order.dueDate || order.plannedEnd, order.status) || isOrderDueSoon(order.dueDate || order.plannedEnd, order.status))).sort((a, b) => (a.dueDate || a.plannedEnd).localeCompare(b.dueDate || b.plannedEnd)) : [];
   return <div className="grid min-w-0 gap-5 xl:grid-cols-2">
@@ -22,6 +23,9 @@ export function OperationsOverview<Q extends CommercialQuote, O extends Operatio
       <div className="mt-4 space-y-3">{canReadQuotes && <><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">{overview.expired.length} ofertas vencidas · {overview.expiring.length} próximas a vencer</h3><Button size="sm" variant="ghost" onClick={onQuotes}>Ver cotizaciones</Button></div>
         {pendingQuotes.slice(0, 4).map(quote => <div key={quote.publicId} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3"><div className="min-w-0"><p className="break-words text-sm font-semibold">{quote.number} · {quote.clientName}</p><p className="text-xs text-amber-900">{validityLabel(quoteValidity(quote))} · {quoteValidity(quote).expiresOn}</p></div>{onQuote && <Button size="sm" variant="outline" onClick={() => onQuote(quote)}>Gestionar</Button>}</div>)}
         {!pendingQuotes.length && <p className="text-sm text-slate-500">Sin alertas de vigencia en las ofertas con fecha definida.</p>}
+        {!!followups.length && <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 p-3" aria-label="Seguimientos sugeridos"><h3 className="text-sm font-semibold">{followups.length} {followups.length === 1 ? 'oferta sin respuesta' : 'ofertas sin respuesta'} hace {FOLLOWUP_AFTER_DAYS}+ días</h3>
+          {followups.slice(0, 3).map(({ quote, daysSince }) => <div key={quote.publicId} className="flex flex-wrap items-center justify-between gap-2"><p className="min-w-0 break-words text-xs"><strong>{quote.number}</strong> · {quote.clientName}<span className="block text-slate-600">Hace {daysSince} días</span></p>{onQuote && <Button size="sm" variant="outline" onClick={() => onQuote(quote)}>Abrir</Button>}</div>)}
+          <Button size="sm" variant="ghost" onClick={onQuotes}>Hacer seguimiento en Cotizaciones</Button></div>}
         {!!overview.queued.length && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">{overview.queued.length} cotizaciones pendientes de sincronizar en este dispositivo.</p>}
       </>}
       {canReadOrders && <><div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"><h3 className="text-sm font-semibold">{pendingOrders.length} trabajos vencidos o próximos (3 días)</h3><Button size="sm" variant="ghost" onClick={onOrders}>Ver trabajos</Button></div>

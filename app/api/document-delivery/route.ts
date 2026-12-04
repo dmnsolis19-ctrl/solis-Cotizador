@@ -5,6 +5,7 @@ import { getDb } from "@/db";
 import { clients, documentSnapshots, quoteEvents, quotes, syncReceipts } from "@/db/schema";
 import { authorizationResponse, requirePermission, sha256 } from "@/lib/auth";
 import { writeAuditEvent } from "@/lib/audit";
+import { clientForQuotePdf } from "@/lib/client-contacts";
 
 type EmailEnvironment = { EMAIL?: { send(message: { from: string; to: string; subject: string; text: string; attachments: { filename: string; content: ArrayBuffer; type: string; disposition: "attachment" }[] }): Promise<{ messageId: string }> }; EMAIL_FROM?: string };
 const emailEnvironment = () => env as unknown as EmailEnvironment;
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
     if (!quote?.locked) return Response.json({ error: "La versión comercial debe estar congelada." }, { status: 409 });
     const [client] = quote.clientPublicId ? await db.select().from(clients).where(and(eq(clients.ownerEmail, session.ownerEmail), eq(clients.publicId, quote.clientPublicId))).limit(1) : [];
     const email = emailEnvironment();
-    return Response.json({ configured: Boolean(email.EMAIL && z.string().email().safeParse(email.EMAIL_FROM).success), to: client?.email || "", phone: client?.phone || "", subject: `Cotización ${quote.number} · ${quote.project}`, body: `Estimado/a ${client?.contactName || quote.clientName}:\n\nAdjuntamos la cotización ${quote.number} para ${quote.project}. Quedamos atentos a sus comentarios.\n\nSaludos cordiales.`, quoteNumber: quote.number }, { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json({ configured: Boolean(email.EMAIL && z.string().email().safeParse(email.EMAIL_FROM).success), to: clientForQuotePdf(client, quote.payloadJson)?.email || "", phone: clientForQuotePdf(client, quote.payloadJson)?.phone || "", subject: `Cotización ${quote.number} · ${quote.project}`, body: `Estimado/a ${client?.contactName || quote.clientName}:\n\nAdjuntamos la cotización ${quote.number} para ${quote.project}. Quedamos atentos a sus comentarios.\n\nSaludos cordiales.`, quoteNumber: quote.number }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const auth = authorizationResponse(error); if (auth) return auth;
     return Response.json({ error: "No fue posible preparar el envío." }, { status: 400 });

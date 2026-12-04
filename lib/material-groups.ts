@@ -91,6 +91,27 @@ export function supplierMaterials(groups: MaterialGroup[], consolidate = false):
   return rows;
 }
 
+// Quotes can also hold lines typed by hand (outside any material list). They are
+// offered to the supplier as one more list, without cost or sale prices.
+export const MANUAL_LIST_ID = "partidas-sueltas";
+export function manualItemsAsGroup(items: Array<{ name: string; detail?: string; quantity: number; unit: string }>): MaterialGroup | null {
+  const materials = items.filter((item) => item.name.trim().length >= 2 && Number(item.quantity) > 0).map((item, index) => ({
+    id: `${MANUAL_LIST_ID}-${index}`, catalogItemPublicId: "", code: "", description: item.name.trim().slice(0, 240), specification: (item.detail || "").trim().slice(0, 600),
+    brand: "", quantity: Number(item.quantity), unit: item.unit || "un", unitCost: 0, priceStatus: "confirmed" as const, supplier: "", priceDate: "",
+  }));
+  if (!materials.length) return null;
+  return { id: MANUAL_LIST_ID, title: "Partidas sueltas de la cotización", customerTitle: "Partidas sueltas de la cotización", detail: "", pricingMode: "cost", pricingPercent: 0, salePrice: 0, materials };
+}
+
+// Plain list that can be pasted in a chat or an e-mail: name, quantity, description.
+export function supplierText(rows: SupplierMaterial[]) {
+  const qty = (value: number) => value.toLocaleString("es-CL", { maximumFractionDigits: 6 });
+  return rows.map((row, index) => {
+    const detail = [row.specification, row.brand ? `Marca/modelo: ${row.brand}` : ""].filter(Boolean).join(" · ");
+    return `${index + 1}. ${row.code ? `${row.code} - ` : ""}${row.description}: ${qty(row.quantity)} ${row.unit}${detail ? `\n   ${detail}` : ""}`;
+  }).join("\n");
+}
+
 export function supplierCsv(rows: SupplierMaterial[]) {
   const cell = (value: string | number) => {
     let text = String(value);

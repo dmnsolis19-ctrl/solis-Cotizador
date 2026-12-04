@@ -13,7 +13,7 @@ const vite = await createServer({ appType: "custom", configFile: false, root,
   resolve: { alias: [{ find: /^react$/, replacement: "virtual:quote-hooks" }, { find: "@/lib/offline-queue", replacement: "virtual:quote-offline" }, { find: "@", replacement: root }] },
   server: { middlewareMode: true },
   plugins: [{ name: "quote-dialog-state-test", resolveId(id) { if (id === "virtual:quote-hooks" || id === "virtual:quote-offline") return `\0${id}`; }, load(id) {
-    if (id === "\0virtual:quote-hooks") return `export default globalThis.__quoteRealReact; ${Object.keys(React).filter(key => /^[A-Za-z_$][\w$]*$/.test(key) && !["default", "useState", "useEffect"].includes(key)).map(key => `export const ${key}=globalThis.__quoteRealReact[${JSON.stringify(key)}];`).join(" ")} export const useState=(...a)=>globalThis.__quoteHooks.useState(...a); export const useEffect=(...a)=>globalThis.__quoteHooks.useEffect(...a);`;
+    if (id === "\0virtual:quote-hooks") return `export default globalThis.__quoteRealReact; ${Object.keys(React).filter(key => /^[A-Za-z_$][\w$]*$/.test(key) && !["default", "useState", "useEffect", "useRef"].includes(key)).map(key => `export const ${key}=globalThis.__quoteRealReact[${JSON.stringify(key)}];`).join(" ")} export const useState=(...a)=>globalThis.__quoteHooks.useState(...a); export const useEffect=(...a)=>globalThis.__quoteHooks.useEffect(...a); export const useRef=(...a)=>globalThis.__quoteHooks.useRef(...a);`;
     if (id === "\0virtual:quote-offline") return `export * from ${JSON.stringify(root + "/lib/offline-queue.ts")}; export const cachedApi=(url)=>globalThis.__quoteApi(url);`;
   }, transform(code, id) { if (id.split("?")[0] === root + "/app/cotizador-app.tsx") return { code: code + "\nexport { QuoteDialog as __TestQuoteDialog };", map: null }; } }],
 });
@@ -27,6 +27,11 @@ function mount(props) {
       const index = cursor++;
       if (!slots[index]) slots[index] = { kind: "state", value: typeof initial === "function" ? initial() : initial };
       return [slots[index].value, next => { const value = typeof next === "function" ? next(slots[index].value) : next; if (!Object.is(value, slots[index].value)) { slots[index].value = value; dirty = true; } }];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      if (!slots[index]) slots[index] = { kind: "ref", value: { current: initial } };
+      return slots[index].value;
     },
     useEffect(effect, deps) {
       const index = cursor++, previous = slots[index];

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, BookmarkPlus, Copy, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,7 +13,7 @@ type CatalogOption = { publicId: string; code: string; name: string; description
 const selectClass = "h-10 w-full rounded-md border bg-white px-3 text-sm";
 function money(value: number, currency: string) { return currency === "UF" ? `${value.toLocaleString("es-CL", { maximumFractionDigits: 2 })} UF` : new Intl.NumberFormat("es-CL", { style: "currency", currency, maximumFractionDigits: currency === "CLP" ? 0 : 2 }).format(value); }
 
-export function MaterialGroupsEditor({ groups, onChange, catalog, currency, economic }: { groups: MaterialGroup[]; onChange: (groups: MaterialGroup[]) => void; catalog: CatalogOption[]; currency: string; economic: EconomicInput }) {
+export function MaterialGroupsEditor({ groups, onChange, catalog, currency, economic, onSaveToLibrary }: { onSaveToLibrary?: (group: MaterialGroup, material: Material) => void; groups: MaterialGroup[]; onChange: (groups: MaterialGroup[]) => void; catalog: CatalogOption[]; currency: string; economic: EconomicInput }) {
   const [template, setTemplate] = useState<keyof typeof MATERIAL_TEMPLATES>("solar");
   const update = (id: string, changes: Partial<MaterialGroup>) => onChange(groups.map((group) => group.id === id ? { ...group, ...changes } : group));
   const updateMaterial = (group: MaterialGroup, id: string, changes: Partial<Material>) => update(group.id, { materials: group.materials.map((item) => item.id === id ? { ...item, ...changes } : item) });
@@ -52,7 +52,7 @@ export function MaterialGroupsEditor({ groups, onChange, catalog, currency, econ
             <div className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-[100px_1fr_90px_75px_125px_140px_35px]">
               <label className="space-y-1 text-xs">Código<Input value={item.code} maxLength={80} onChange={(event) => updateMaterial(group, item.id, { code: event.target.value })} /></label>
               <label className="space-y-1 text-xs">Material<Input aria-label={`Material ${materialIndex + 1} lista ${index + 1}`} value={item.description} maxLength={240} onChange={(event) => updateMaterial(group, item.id, { description: event.target.value })} /></label>
-              <label className="space-y-1 text-xs">Cantidad<Input type="number" min="0.000001" max="1000000" step="any" value={item.quantity} onChange={(event) => updateMaterial(group, item.id, { quantity: Number(event.target.value) })} /></label>
+              <label className="space-y-1 text-xs">Cantidad<Input type="number" min="0" max="1000000" step="any" value={item.quantity} onChange={(event) => updateMaterial(group, item.id, { quantity: Number(event.target.value) })} /></label>
               <label className="space-y-1 text-xs">Unidad<Input value={item.unit} maxLength={40} onChange={(event) => updateMaterial(group, item.id, { unit: event.target.value })} /></label>
               <label className="space-y-1 text-xs text-blue-800">Costo unitario neto<Input type="number" min="0" step="0.01" value={item.unitCost} onChange={(event) => updateMaterial(group, item.id, { unitCost: Number(event.target.value), priceStatus: "pending", priceDate: "" })} /></label>
               <label className="space-y-1 text-xs">Precio<select className={selectClass} value={item.priceStatus} onChange={(event) => updateMaterial(group, item.id, { priceStatus: event.target.value as Material["priceStatus"], priceDate: event.target.value === "confirmed" ? item.priceDate || businessDate() : item.priceDate })}><option value="pending">Por confirmar</option><option value="confirmed">Confirmado</option></select></label>
@@ -63,6 +63,7 @@ export function MaterialGroupsEditor({ groups, onChange, catalog, currency, econ
               <label className="space-y-1">Marca / modelo<Input maxLength={120} value={item.brand} onChange={(event) => updateMaterial(group, item.id, { brand: event.target.value })} /></label>
               <label className="space-y-1">Proveedor de referencia<Input maxLength={180} value={item.supplier} onChange={(event) => updateMaterial(group, item.id, { supplier: event.target.value })} /></label>
               <label className="space-y-1">Fecha del precio<Input type="date" value={item.priceDate} onChange={(event) => updateMaterial(group, item.id, { priceDate: event.target.value })} /></label>
+              {onSaveToLibrary && !item.catalogItemPublicId && <div className="sm:col-span-2"><Button type="button" size="sm" variant="outline" disabled={item.description.trim().length < 2} onClick={() => onSaveToLibrary(group, item)}><BookmarkPlus /> Guardar en la biblioteca</Button></div>}
             </div></details>
           </div>)}
         </div>

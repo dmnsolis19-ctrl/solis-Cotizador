@@ -2,6 +2,7 @@ import { and, desc, eq, ne } from "drizzle-orm";
 import { getDb } from "@/db";
 import { appSettings, catalogItems, clients, quoteEvents, quotes, workOrders } from "@/db/schema";
 import { authorizationResponse, requirePermission } from "@/lib/auth";
+import { readClientContacts } from "@/lib/client-contacts";
 
 export async function GET() {
   try {
@@ -34,7 +35,7 @@ export async function GET() {
         discount_percent: "0",
         rounding_multiple: "1000",
       },
-      clients: clientRows.map((row) => { const extra = JSON.parse(row.payloadJson || "{}"); return { ...row, businessActivity: String(extra.businessActivity || extra.giro || ""), commune: String(extra.commune || ""), city: String(extra.city || "") }; }),
+      clients: clientRows.map((row) => { const extra = JSON.parse(row.payloadJson || "{}"); return { ...row, businessActivity: String(extra.businessActivity || extra.giro || ""), commune: String(extra.commune || ""), city: String(extra.city || ""), contacts: readClientContacts(row.payloadJson) }; }),
       catalogItems: catalogRows,
       quotes: quoteRows,
       workOrders: session.user.role === "technician" ? orderRows.map((order) => ({ ...order, approvedSale: "0", payloadJson: "{}" })) : orderRows,

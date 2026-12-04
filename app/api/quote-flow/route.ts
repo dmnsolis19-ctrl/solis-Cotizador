@@ -10,10 +10,10 @@ import { businessDate, businessYear } from "@/lib/dates";
 import { canApprove, canCreateRevision, canCreateWorkOrder, canFreeze, revisionNumber } from "@/lib/workflow";
 
 const flowSchema = z.object({
-  action: z.enum(["lock", "revision", "approve", "create_order"]),
+  action: z.enum(["lock", "revision", "approve", "create_order", "followup", "supplier_request"]),
   quotePublicId: z.string().min(8),
   actor: z.string().trim().default(""),
-  detail: z.string().trim().default(""),
+  detail: z.string().trim().max(2000).default(""),
   responsible: z.string().trim().default(""),
 });
 
@@ -41,6 +41,14 @@ export async function POST(request: Request) {
     if (!quote) return Response.json({ error: "La cotización no existe." }, { status: 404 });
 
     if (quote.status === "Eliminada") return Response.json({ error: "Restaure la cotización desde la papelera antes de continuar." }, { status: 409 });
+
+    // Light-weight history entries: they never change the quote itself.
+    if (input.action === "followup" || input.action === "supplier_request") {
+      const followup = input.action === "followup";
+      await addEvent(ownerEmail, quote.publicId, followup ? "SEGUIMIENTO_REALIZADO" : "SOLICITUD_PROVEEDOR", actor, input.detail || (followup ? "Seguimiento al cliente realizado." : "Se preparó una solicitud de precios a proveedor."));
+      await writeAuditEvent(session, { action: followup ? "QUOTE_FOLLOWUP" : "QUOTE_SUPPLIER_REQUEST", entityType: "quote", entityPublicId: quote.publicId, detail: { number: quote.number } });
+      return Response.json({ ok: true, message: followup ? "Seguimiento registrado." : "Solicitud registrada." });
+    }
 
     if (input.action === "lock") {
       if (!canFreeze(quote)) return Response.json({ error: "La versión ya está congelada." }, { status: 409 });
