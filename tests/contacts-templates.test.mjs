@@ -144,17 +144,17 @@ test("the supplier list includes hand-typed lines and reads as a simple numbered
 });
 
 test("quantity fields step by whole numbers instead of 1.01, 1.02", async () => {
-  const files = await Promise.all(["app/cotizador-app.tsx", "components/material-groups-editor.tsx", "components/catalog-bundles-panel.tsx", "components/metalcon-panel.tsx", "components/supplier-comparison-panel.tsx"].map((f) => readFile(new URL(`../${f}`, import.meta.url), "utf8")));
+  const files = await Promise.all(["app/cotizador-app.tsx", "components/quote-dialog.tsx", "components/material-groups-editor.tsx", "components/catalog-bundles-panel.tsx", "components/metalcon-panel.tsx", "components/supplier-comparison-panel.tsx"].map((f) => readFile(new URL(`../${f}`, import.meta.url), "utf8")));
   for (const source of files) {
     // min must not be a fraction: it is the base the browser adds the step to.
     assert.doesNotMatch(source, /min="0\.0*1"[^>]*step="0\.01"[^>]*value=\{(line\.quantity|entryQuantity|requestQuantity)/);
     assert.doesNotMatch(source, /step="0\.01"[^>]*value=\{(line\.quantity|entryQuantity|requestQuantity|receiptLines)/);
   }
-  assert.match(files[0], /min="0"\s+step="any"\s+aria-label=\{`Cantidad de partida/);
+  assert.match(files[1], /min="0"\s+step="any"\s+aria-label=\{`Cantidad de partida/);
 });
 
 test("the discard guard tracks edits in a ref so the first keystroke is never swallowed", async () => {
-  const app = await readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8");
+  const app = await readFile(new URL("../components/quote-dialog.tsx", import.meta.url), "utf8");
   assert.match(app, /const touched = useRef\(false\)/);
   assert.match(app, /onInputCapture=\{\(\) => \{ touched\.current = true; \}\}/);
   assert.doesNotMatch(app, /onInputCapture=\{\(\) => setTouched/);

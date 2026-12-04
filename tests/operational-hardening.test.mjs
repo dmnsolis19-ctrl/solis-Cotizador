@@ -31,7 +31,7 @@ test("edits only unlocked quote drafts with optimistic concurrency", async () =>
     readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8"),
     readFile(new URL("../components/record-dialogs.tsx", import.meta.url), "utf8"),
   ]);
-  const app = main + dialogs;
+  const app = main + dialogs + await readFile(new URL("../components/quote-dialog.tsx", import.meta.url), "utf8");
   assert.match(route, /export async function PATCH/);
   assert.match(route, /expectedUpdatedAt/);
   assert.match(route, /Solo puede editar una versión en estado Borrador/);

@@ -16,12 +16,12 @@
 
 **Contactos inactivos.** Cada persona de contacto tiene la casilla «Sigue trabajando allí». Si la desmarca, deja de ofrecerse en cotizaciones nuevas, pero no se borra y las cotizaciones antiguas conservan su nombre.
 
-**Código más ordenado.** `app/cotizador-app.tsx` bajó de unas 4.700 a unas 1.800 líneas. Se movió a: `components/app-bits.tsx` (componentes menores), `lib/app-types.ts` (tipos), `lib/app-helpers.ts` (utilidades), `components/admin-panels.tsx` (usuarios y auditoría), `components/record-tables.tsx` (tablas), `components/order-panels.tsx` (ejecución en terreno, firma y orden de trabajo), `components/finance-panels.tsx` (cobranza, rentabilidad, documentos e inventario) y `components/record-dialogs.tsx` (resumen y diálogos de cliente, biblioteca, cola y flujo de cotización). No cambia el comportamiento.
+**Código más ordenado.** `app/cotizador-app.tsx` bajó de unas 4.700 a unas 1.150 líneas. Se movió a: `components/app-bits.tsx` (componentes menores), `lib/app-types.ts` (tipos), `lib/app-helpers.ts` (utilidades), `components/admin-panels.tsx` (usuarios y auditoría), `components/record-tables.tsx` (tablas), `components/order-panels.tsx` (ejecución en terreno, firma y orden de trabajo), `components/finance-panels.tsx` (cobranza, rentabilidad, documentos e inventario) y `components/record-dialogs.tsx` (resumen y diálogos de cliente, biblioteca, cola y flujo de cotización) y `components/quote-dialog.tsx` (editor de cotización). No cambia el comportamiento.
 
 ## Limitaciones conocidas
 
 - Los precios de la comparación se guardan solo en el dispositivo donde se escriben y no se convierten entre monedas; al historial va solo el resumen.
-- En `app/cotizador-app.tsx` siguen el editor de cotización (`QuoteDialog`), la carga de datos y la orquestación general.
+- En `app/cotizador-app.tsx` quedan la carga de datos y la orquestación general.
 
 ## Actualizar
 
