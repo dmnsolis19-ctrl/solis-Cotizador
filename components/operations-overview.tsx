@@ -1,6 +1,9 @@
 "use client";
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { buildDigest } from '@/lib/expiry-digest';
 import { commercialOverview, followupDue, FOLLOWUP_AFTER_DAYS, quoteValidity, validityLabel, type CommercialQuote, type FollowupEvent } from '@/lib/commercial-overview';
+import { businessDate } from '@/lib/dates';
 import { isOrderDueSoon, isOrderOverdue } from '@/lib/work-orders';
 
 type OperationOrder = { publicId: string; number: string; project: string; clientName: string; status: string; dueDate: string; plannedEnd: string; closedAt: string };
@@ -12,6 +15,8 @@ export function OperationsOverview<Q extends CommercialQuote, O extends Operatio
   const overview = commercialOverview(canReadQuotes ? quotes : []);
   const followups = canReadQuotes ? followupDue(quotes, events) : [];
   const pendingQuotes = [...overview.expired, ...overview.expiring].sort((a, b) => quoteValidity(a).expiresOn.localeCompare(quoteValidity(b).expiresOn));
+  const digest = canReadQuotes ? buildDigest(quotes, events, businessDate()) : null;
+  const copyDigest = async () => { if (!digest) return; try { await navigator.clipboard.writeText(digest.text); toast.success('Resumen copiado. Péguelo en WhatsApp o correo.'); } catch { toast.error('No fue posible copiar el resumen.'); } };
   const pendingOrders = canReadOrders ? orders.filter(order => !order.closedAt && (isOrderOverdue(order.dueDate || order.plannedEnd, order.status) || isOrderDueSoon(order.dueDate || order.plannedEnd, order.status))).sort((a, b) => (a.dueDate || a.plannedEnd).localeCompare(b.dueDate || b.plannedEnd)) : [];
   return <div className="grid min-w-0 gap-5 xl:grid-cols-2">
     {canReadQuotes && <section className="min-w-0 rounded-2xl border bg-white p-5 shadow-sm" aria-label="Importes por moneda"><div className="mb-4"><h2 className="font-bold text-slate-950">Cartera por moneda</h2><p className="mt-1 text-xs text-slate-500">Una última revisión por cotización cargada. Neto, sin sumar monedas ni revisiones históricas.</p></div>
@@ -26,6 +31,7 @@ export function OperationsOverview<Q extends CommercialQuote, O extends Operatio
         {!!followups.length && <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50 p-3" aria-label="Seguimientos sugeridos"><h3 className="text-sm font-semibold">{followups.length} {followups.length === 1 ? 'oferta sin respuesta' : 'ofertas sin respuesta'} hace {FOLLOWUP_AFTER_DAYS}+ días</h3>
           {followups.slice(0, 3).map(({ quote, daysSince }) => <div key={quote.publicId} className="flex flex-wrap items-center justify-between gap-2"><p className="min-w-0 break-words text-xs"><strong>{quote.number}</strong> · {quote.clientName}<span className="block text-slate-600">Hace {daysSince} días</span></p>{onQuote && <Button size="sm" variant="outline" onClick={() => onQuote(quote)}>Abrir</Button>}</div>)}
           <Button size="sm" variant="ghost" onClick={onQuotes}>Hacer seguimiento en Cotizaciones</Button></div>}
+        {digest && !digest.isEmpty && <Button size="sm" variant="outline" onClick={() => void copyDigest()}>Copiar resumen de pendientes</Button>}
         {!!overview.queued.length && <p className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">{overview.queued.length} cotizaciones pendientes de sincronizar en este dispositivo.</p>}
       </>}
       {canReadOrders && <><div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"><h3 className="text-sm font-semibold">{pendingOrders.length} trabajos vencidos o próximos (3 días)</h3><Button size="sm" variant="ghost" onClick={onOrders}>Ver trabajos</Button></div>

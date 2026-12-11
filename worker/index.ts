@@ -1,6 +1,7 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { runDailyDigest } from "../lib/digest-job";
 
 interface Env {
   ASSETS: Fetcher;
@@ -57,6 +58,10 @@ const worker = {
     }
 
     return secureResponse(await handler.fetch(request, env, ctx));
+  },
+  // Cron diario (ver wrangler.production.jsonc): resumen de pendientes por correo.
+  async scheduled(_event: unknown, _env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runDailyDigest().then((results) => console.log("digest", JSON.stringify(results.map((r) => r.status)))).catch((error) => console.error("digest failed", error instanceof Error ? error.message : error)));
   },
 };
 

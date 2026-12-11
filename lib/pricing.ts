@@ -54,3 +54,21 @@ export function calculateQuote(items: QuoteLine[], settings: EconomicInput) {
     targetNetSale: money(targetNetSale),
   };
 }
+export type AutoPricingMode = "markup" | "margin";
+
+// Precio de venta unitario a partir del costo y un porcentaje único de la cotización.
+// "markup": costo x (1 + %). "margin": el % es margen sobre la venta, considerando
+// gastos generales, contingencia y descuento igual que las listas de materiales.
+export function priceFromCost(
+  unitCost: number,
+  mode: AutoPricingMode,
+  percent: number,
+  economic?: Pick<EconomicInput, "overheadPercent" | "contingencyPercent" | "discountPercent">,
+) {
+  if (!Number.isFinite(unitCost) || unitCost <= 0) return 0;
+  if (mode === "markup") return money(unitCost * (1 + percent / 100));
+  const discount = economic?.discountPercent ?? 0;
+  if (discount >= 100 || percent >= 100) return 0;
+  const internal = unitCost * (1 + ((economic?.overheadPercent ?? 0) + (economic?.contingencyPercent ?? 0)) / 100);
+  return money(internal / (1 - percent / 100) / (1 - discount / 100));
+}

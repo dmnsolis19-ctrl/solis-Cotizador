@@ -45,6 +45,7 @@ import { cachedQuoteDetail } from "@/lib/offline-records";
 
 
 import { CatalogImportPanel } from "@/components/catalog-import-panel";
+import { ClientImportDialog } from "@/components/client-import-dialog";
 import { CatalogBundlesPanel } from "@/components/catalog-bundles-panel";
 import { MetalconPanel } from "@/components/metalcon-panel";
 import { LaborPanel } from "@/components/labor-panel";
@@ -906,9 +907,12 @@ export default function CotizadorApp() {
                     </div>
                   )}
                   {section === "clients" && can("clients.write") && (
-                    <Button onClick={() => { setEditingClient(null); setClientOpen(true); }}>
-                      <Plus /> Cliente
-                    </Button>
+                    <>
+                      <ClientImportDialog clients={data.clients} onImported={refresh} />
+                      <Button onClick={() => { setEditingClient(null); setClientOpen(true); }}>
+                        <Plus /> Cliente
+                      </Button>
+                    </>
                   )}
                   {section === "catalog" && can("catalog.write") && (
                     <Button onClick={() => { setEditingCatalog(null); setCatalogOpen(true); }}>

@@ -18,7 +18,7 @@ import { EMPTY_QUOTE_CONTACT, type QuoteContact, allClientContacts } from "@/lib
 import { type LibraryDraft } from "@/lib/library-draft";
 import { type MaterialGroup, materialGroupsSchema, materialLines } from "@/lib/material-groups";
 import { cachedApi, executeOrQueue } from "@/lib/offline-queue";
-import { type QuoteLine, calculateQuote } from "@/lib/pricing";
+import { type AutoPricingMode, type QuoteLine, calculateQuote, priceFromCost } from "@/lib/pricing";
 import { type TemplateContent, type TemplateSummary, instantiateMaterialGroups } from "@/lib/quote-templates";
 import { ArrowDown, ArrowUp, BookmarkPlus, Cloud, Copy, LayoutTemplate, Loader2, PackagePlus, Plus, Smartphone, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -108,6 +108,15 @@ export function QuoteDialog({
   let materialCalculationError = "";
   try { groupLines = materialLines(materialGroups, economic); } catch (error) { materialCalculationError = error instanceof Error ? error.message : "Revise los materiales."; }
   const calculated = calculateQuote([...lines, ...groupLines], economic);
+  const [autoMode, setAutoMode] = useState<AutoPricingMode>("margin");
+  const [autoPercent, setAutoPercent] = useState(() => targetMarginPercent);
+  const missingPrice = lines.filter((line) => line.unitPrice <= 0 && line.unitCost > 0).length;
+  const lowMargin = calculated.total > 0 && calculated.marginPercent < targetMarginPercent;
+  const applyAutoPrice = () => {
+    const percent = Math.max(0, Math.min(99, autoPercent));
+    setLines((current) => current.map((line) => line.unitPrice <= 0 && line.unitCost > 0 ? { ...line, unitPrice: priceFromCost(line.unitCost, autoMode, percent, economic) } : line));
+    toast.success(`Precio calculado en ${missingPrice} ${missingPrice === 1 ? "partida" : "partidas"}. Revíselo antes de enviar.`);
+  };
 
   // A new dialog mounts for every opening. Background refreshes update the
   // library around it without replacing the user's in-progress form state.
@@ -408,6 +417,21 @@ export function QuoteDialog({
               <Plus /> Partida manual
             </Button>
           </div>
+          {missingPrice > 0 && (
+            <div className="flex flex-wrap items-end gap-2 rounded-xl border border-blue-200 bg-blue-50/60 p-3 text-xs" role="group" aria-label="Precio automático">
+              <span className="basis-full font-medium">{missingPrice} {missingPrice === 1 ? "partida tiene costo y no precio" : "partidas tienen costo y no precio"}. Calcule el precio a partir del costo:</span>
+              <label className="space-y-1">Método
+                <select className="h-9 rounded-md border bg-white px-2" value={autoMode} onChange={(event) => setAutoMode(event.target.value as AutoPricingMode)}>
+                  <option value="margin">Margen sobre la venta (incluye gastos generales)</option>
+                  <option value="markup">Recargo simple sobre el costo</option>
+                </select>
+              </label>
+              <label className="space-y-1">Porcentaje
+                <Input type="number" min="0" max="99" step="any" className="h-9 w-24 bg-white" value={autoPercent} onChange={(event) => setAutoPercent(Number(event.target.value))} />
+              </label>
+              <Button type="button" size="sm" variant="outline" onClick={applyAutoPrice}>Calcular precios faltantes</Button>
+            </div>
+          )}
           {lines.length ? (
             <Table className="quote-lines-table min-w-[1020px] table-fixed">
               <TableHeader>
@@ -524,6 +548,11 @@ export function QuoteDialog({
               negative={calculated.marginPercent < 0}
             />
           </div>
+          {lowMargin && (
+            <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              El margen ({calculated.marginPercent.toFixed(1)}%) está bajo el objetivo ({targetMarginPercent}%). Revise precios y costos antes de enviar.
+            </p>
+          )}
           <div className="rounded-xl bg-slate-950 p-4 text-white">
             <div className="flex items-end justify-between gap-3">
               <div>
