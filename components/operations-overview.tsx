@@ -1,6 +1,7 @@
 "use client";
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { ConversionPanel } from '@/components/conversion-panel';
 import { buildDigest } from '@/lib/expiry-digest';
 import { commercialOverview, followupDue, FOLLOWUP_AFTER_DAYS, quoteValidity, validityLabel, type CommercialQuote, type FollowupEvent } from '@/lib/commercial-overview';
 import { businessDate } from '@/lib/dates';
@@ -19,6 +20,7 @@ export function OperationsOverview<Q extends CommercialQuote, O extends Operatio
   const copyDigest = async () => { if (!digest) return; try { await navigator.clipboard.writeText(digest.text); toast.success('Resumen copiado. Péguelo en WhatsApp o correo.'); } catch { toast.error('No fue posible copiar el resumen.'); } };
   const pendingOrders = canReadOrders ? orders.filter(order => !order.closedAt && (isOrderOverdue(order.dueDate || order.plannedEnd, order.status) || isOrderDueSoon(order.dueDate || order.plannedEnd, order.status))).sort((a, b) => (a.dueDate || a.plannedEnd).localeCompare(b.dueDate || b.plannedEnd)) : [];
   return <div className="grid min-w-0 gap-5 xl:grid-cols-2">
+    {canReadQuotes && <ConversionPanel quotes={quotes} />}
     {canReadQuotes && <section className="min-w-0 rounded-2xl border bg-white p-5 shadow-sm" aria-label="Importes por moneda"><div className="mb-4"><h2 className="font-bold text-slate-950">Cartera por moneda</h2><p className="mt-1 text-xs text-slate-500">Una última revisión por cotización cargada. Neto, sin sumar monedas ni revisiones históricas.</p></div>
       {overview.amounts.length ? <div className="space-y-3">{overview.amounts.map(group => <div key={group.currency} className="rounded-xl border bg-slate-50 p-4"><div className="mb-2 flex justify-between gap-2"><strong className="text-sm text-blue-700">{group.currency}</strong><span className="text-xs text-slate-500">{group.count} cotizaciones</span></div><dl className="grid gap-3 sm:grid-cols-2"><div><dt className="text-xs text-slate-500">Propuesto neto</dt><dd className="break-all text-lg font-bold">{amount(group.proposedNet, group.currency)}</dd></div><div><dt className="text-xs text-slate-500">Aprobado en esta vista</dt><dd className="break-all text-lg font-semibold text-emerald-700">{amount(group.approvedNet, group.currency)}</dd></div></dl></div>)}</div> : <p className="text-sm text-slate-500">Las cotizaciones aparecerán aquí cuando las agregue.</p>}
       <p className="mt-3 text-xs text-slate-500">Excluye anuladas, canceladas y rechazadas. Estos importes no representan facturación ni cobros. Si una aprobada tiene una revisión nueva en borrador, aquí se muestra esa última revisión.</p>

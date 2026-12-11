@@ -18,10 +18,11 @@ import { CatalogItem, Client, DashboardData, Quote, QuoteEvent, Section, WorkOrd
 import { APP_VERSION } from "@/lib/app-version";
 import { type ClientContact } from "@/lib/client-contacts";
 import { commercialOverview } from "@/lib/commercial-overview";
+import { LOSS_REASONS } from "@/lib/loss-reasons";
 import { type StoredOperation, executeOrQueue } from "@/lib/offline-queue";
 import { syncOperationLabel } from "@/lib/sync-contract";
 import { isOrderDueSoon, isOrderOverdue } from "@/lib/work-orders";
-import { BellRing, BookOpen, BriefcaseBusiness, ChevronRight, CircleDollarSign, ClipboardCheck, FileJson, FilePlus2, GitBranch, HardHat, ListChecks, Loader2, LockKeyhole, PenLine, RefreshCw, RotateCcw, Stamp, Users } from "lucide-react";
+import { BellRing, BookOpen, BriefcaseBusiness, ChevronRight, CircleDollarSign, ClipboardCheck, FileJson, FilePlus2, GitBranch, HardHat, ListChecks, Loader2, LockKeyhole, PenLine, RefreshCw, RotateCcw, Stamp, Users, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -563,14 +564,19 @@ export function QuoteFlowDialog({
 }) {
   const [detail, setDetail] = useState("");
   const [responsible, setResponsible] = useState("");
+  const [lossReason, setLossReason] = useState("");
   const [working, setWorking] = useState<string | null>(null);
   if (!quote) return null;
   const orderCreated = events.some(
     (event) => event.eventType === "ORDEN_TRABAJO_CREADA",
   );
   const run = async (
-    action: "lock" | "revision" | "approve" | "create_order",
+    action: "lock" | "revision" | "approve" | "create_order" | "lose" | "reopen",
   ) => {
+    if (action === "lose" && !lossReason) {
+      toast.error("Elija el motivo de la pérdida.");
+      return;
+    }
     if (action === "revision" && !detail.trim()) {
       toast.error("Indique el motivo de la revisión.");
       return;
@@ -585,6 +591,7 @@ export function QuoteFlowDialog({
           actor,
           detail,
           responsible,
+          ...(action === "lose" ? { reason: lossReason } : {}),
         }),
       });
       toast.success(result.message);
@@ -596,6 +603,26 @@ export function QuoteFlowDialog({
           ? error.message
           : "No fue posible completar la acción.",
       );
+    } finally {
+      setWorking(null);
+    }
+  };
+  // Dos pasos del servidor en un clic: si el primero falla no se intenta el segundo.
+  const approveAndCreate = async () => {
+    setWorking("approve_order");
+    try {
+      const post = (action: "approve" | "create_order") => api<{ message: string }>("/api/quote-flow", { method: "POST", body: JSON.stringify({ action, quotePublicId: quote.publicId, actor, detail, responsible }) });
+      await post("approve");
+      try {
+        const order = await post("create_order");
+        toast.success(`Aprobación registrada. ${order.message}`);
+      } catch (error) {
+        toast.warning(`Aprobada, pero la orden no se creó: ${error instanceof Error ? error.message : "intente de nuevo"}`);
+      }
+      onOpenChange(false);
+      await onSaved();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No fue posible completar la acción.");
     } finally {
       setWorking(null);
     }
@@ -690,6 +717,40 @@ export function QuoteFlowDialog({
                   note="Guarda identidad y referencia."
                   working={working === "approve"}
                   onClick={() => run("approve")}
+                />
+              )}
+              {canApprove && quote.locked && quote.status === "Enviada" && !orderCreated && (
+                <ActionButton
+                  icon={ClipboardCheck}
+                  title="Aprobar y crear orden"
+                  note="Registra la aprobación y abre la orden de trabajo en un paso."
+                  working={working === "approve_order"}
+                  onClick={() => void approveAndCreate()}
+                />
+              )}
+              {canApprove && quote.locked && quote.status === "Enviada" && (
+                <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/50 p-3 sm:col-span-2">
+                  <Label htmlFor="loss-reason">Si el cliente no aceptó la oferta</Label>
+                  <select id="loss-reason" value={lossReason} onChange={(event) => setLossReason(event.target.value)} className="h-10 w-full rounded-md border bg-white px-3 text-sm">
+                    <option value="">Motivo de la pérdida…</option>
+                    {LOSS_REASONS.map((reason) => <option key={reason.code} value={reason.code}>{reason.label}</option>)}
+                  </select>
+                  <ActionButton
+                    icon={XCircle}
+                    title="Marcar como perdida"
+                    note="Queda en el historial y en el panel de conversión."
+                    working={working === "lose"}
+                    onClick={() => run("lose")}
+                  />
+                </div>
+              )}
+              {canApprove && quote.locked && quote.status === "Rechazada" && (
+                <ActionButton
+                  icon={RotateCcw}
+                  title="Reabrir oferta"
+                  note="Vuelve a «Enviada» (por ejemplo, si fue un error)."
+                  working={working === "reopen"}
+                  onClick={() => run("reopen")}
                 />
               )}
               {canApprove && quote.status === "Aprobada" && !orderCreated && (
