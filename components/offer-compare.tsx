@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ClipboardCopy, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ClipboardCopy, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bestOffer, cheapestByRow, rowKey, summarizeOffers, type Offer } from "@/lib/offer-compare";
 import type { SupplierMaterial } from "@/lib/material-groups";
+import { matchOfferFile } from "@/lib/offer-import";
+import { readImportFile } from "@/lib/tabular-file";
 
 const fmt = (n: number) => n.toLocaleString("es-CL", { maximumFractionDigits: 2 });
 const blank = (): Offer => ({ id: crypto.randomUUID(), supplier: "", prices: {}, dispatch: "" });
@@ -25,6 +27,19 @@ function loadOffers(quotePublicId: string, first: string): Offer[] {
 export function OfferCompare({ quotePublicId, rows, suppliers, onRecord }: { quotePublicId: string; rows: SupplierMaterial[]; suppliers: string[]; onRecord: (detail: string) => void }) {
   const [offers, setOffers] = useState<Offer[]>(() => loadOffers(quotePublicId, suppliers[0] || ""));
   useEffect(() => { try { localStorage.setItem(storageKey(quotePublicId), JSON.stringify(offers)); } catch { /* sin almacenamiento: queda en memoria */ } }, [offers, quotePublicId]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const fileTarget = useRef("");
+  const loadFile = async (file: File | undefined) => {
+    const target = fileTarget.current;
+    if (!file || !target) return;
+    try {
+      const result = matchOfferFile(await readImportFile(file), rows);
+      setOffers((list) => list.map((o) => o.id === target ? { ...o, prices: { ...o.prices, ...result.prices } } : o));
+      if (!result.matched) toast.warning("No encontré ningún artículo de su lista en el archivo. Revise códigos y descripciones.");
+      else toast.success(`${result.matched} de ${result.total} precios cargados${result.unmatched.length ? `. Sin precio: ${result.unmatched.slice(0, 3).join(", ")}${result.unmatched.length > 3 ? "…" : ""}` : "."} Revíselos antes de decidir.`);
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No fue posible leer el archivo."); }
+    finally { if (fileInput.current) fileInput.current.value = ""; }
+  };
   const items = rows.map((row) => ({ row, key: rowKey(row), quantity: row.quantity }));
   const summaries = summarizeOffers(items, offers);
   const best = bestOffer(summaries);
@@ -46,6 +61,7 @@ export function OfferCompare({ quotePublicId, rows, suppliers, onRecord }: { quo
       <table className="w-full min-w-[520px] text-left text-xs">
         <thead><tr><th className="p-2">Artículo</th><th className="p-2">Cant.</th>{offers.map((o) => <th key={o.id} className="min-w-32 p-2">
           <Input aria-label="Proveedor" list="offer-suppliers" placeholder="Proveedor" maxLength={80} value={o.supplier} onChange={(e) => patch(o.id, { supplier: e.target.value })} />
+          <button type="button" className="mt-1 inline-flex items-center gap-1 font-normal text-blue-700 hover:underline" onClick={() => { fileTarget.current = o.id; fileInput.current?.click(); }}><Upload className="size-3" />Cargar archivo</button>
           {offers.length > 2 && <button type="button" className="mt-1 inline-flex items-center gap-1 text-slate-500 hover:text-red-700" onClick={() => setOffers((list) => list.filter((x) => x.id !== o.id))}><Trash2 className="size-3" />Quitar</button>}
         </th>)}</tr></thead>
         <tbody>
@@ -56,6 +72,7 @@ export function OfferCompare({ quotePublicId, rows, suppliers, onRecord }: { quo
         </tbody>
       </table>
     </div>
+    <input ref={fileInput} type="file" accept=".csv,.xlsx" className="sr-only" aria-label="Archivo de precios del proveedor" onChange={(event) => void loadFile(event.target.files?.[0])} />
     <datalist id="offer-suppliers">{suppliers.map((name) => <option key={name} value={name} />)}</datalist>
     <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="outline" disabled={offers.length >= 6} onClick={() => setOffers((list) => [...list, blank()])}><Plus />Agregar proveedor</Button><Button type="button" size="sm" disabled={!summaries.some((s) => s.priced)} onClick={record}>Registrar comparación en el historial</Button><Button type="button" size="sm" variant="outline" disabled={!best} onClick={() => void copyOrder()}><ClipboardCopy />Copiar pedido a la mejor oferta</Button><Button type="button" size="sm" variant="ghost" onClick={() => setOffers([blank(), blank()])}>Borrar precios</Button></div>
     <p className="text-xs text-slate-500">El menor precio no decide por usted: revise plazos, vigencia y condiciones. Los precios quedan como borrador en este dispositivo; solo el resumen va al historial.</p>

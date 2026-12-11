@@ -236,16 +236,35 @@ test("daily digest job sends only to owners with an alert email, once per day, w
   quote("a@x.cl", "q1"); quote("b@x.cl", "q2");
   const sent = [];
   const send = async (message, key) => { sent.push({ message, key }); return { messageId: "1" }; };
-  const results = await runDailyDigest({ send, ready: () => true, date: "2026-03-20" });
+  const results = await runDailyDigest({ send, ready: () => true, date: "2026-03-20", hour: 8 });
   assert.deepEqual(results.map((r) => `${r.owner}:${r.status}`).sort(), ["a@x.cl:sent", "c@x.cl:empty"]);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].message.to, "avisos@x.cl");
   assert.equal(sent[0].key, "digest-a@x.cl-2026-03-20");
   assert.match(sent[0].message.text, /COT-q1/);
   assert.doesNotMatch(sent[0].message.text, /COT-q2/);                  // nunca mezcla cuentas
-  assert.deepEqual(await runDailyDigest({ send, ready: () => false, date: "2026-03-20" }), []);
-  const failing = await runDailyDigest({ send: async () => { throw new Error("sin servicio"); }, ready: () => true, date: "2026-03-21" });
+  assert.deepEqual(await runDailyDigest({ send, ready: () => false, date: "2026-03-20", hour: 8 }), []);
+  const failing = await runDailyDigest({ send: async () => { throw new Error("sin servicio"); }, ready: () => true, date: "2026-03-21", hour: 8 });
   assert.equal(failing.find((r) => r.owner === "a@x.cl").status, "failed");
+  // hora elegida: la cuenta c quiere el resumen a las 15; a las 8 no se le escribe y a las 15 sí
+  sqlite.prepare("UPDATE app_settings SET company_json = '{\"alert_email\":\"tarde@x.cl\",\"alert_hour\":\"15\"}' WHERE owner_email = 'c@x.cl'").run();
+  sqlite.prepare(`INSERT INTO quotes (public_id, owner_email, number, root_public_id, client_name, project, issue_date, status, payload_json) VALUES ('q3', 'c@x.cl', 'COT-q3', 'q3', 'Cliente', 'Proyecto', '2026-03-10', 'Enviada', '{"validityDays":12}')`).run();
+  sent.length = 0;
+  assert.equal((await runDailyDigest({ send, ready: () => true, date: "2026-03-22", hour: 8 })).some((r) => r.owner === "c@x.cl"), false);
+  sent.length = 0;
+  const afternoon = await runDailyDigest({ send, ready: () => true, date: "2026-03-22", hour: 15 });
+  assert.deepEqual(afternoon.map((r) => `${r.owner}:${r.status}`), ["c@x.cl:sent"]);
+  assert.equal(sent[0].message.to, "tarde@x.cl");
+});
+
+test("daily digest includes late and upcoming work orders but not closed ones", async () => {
+  const { buildDigest } = await load("/lib/expiry-digest.ts");
+  const order = (number, dueDate, status = "En ejecución", closedAt = "") => ({ number, clientName: "Cliente", project: "Obra", status, dueDate, plannedEnd: "", closedAt });
+  const digest = buildDigest([], [], "2026-03-20", "SOLIS", [order("OT-1", "2026-03-15"), order("OT-2", "2026-03-22"), order("OT-3", "2026-04-30"), order("OT-4", "2026-03-10", "En ejecución", "2026-03-11"), order("OT-5", "2026-03-10", "Completada")]);
+  assert.deepEqual(digest.orders.map((o) => o.number), ["OT-1", "OT-2"]);
+  assert.match(digest.text, /Órdenes de trabajo atrasadas o próximas \(2\)/);
+  assert.match(digest.text, /atrasada desde el 2026-03-15/);
+  assert.equal(digest.isEmpty, false);
 });
 
 test("client import previews rows: validates RUT and email, flags duplicates and rejects bad files", async () => {
@@ -282,4 +301,119 @@ test("automatic pricing computes markup or margin from cost and never prices a f
   const dialog = await readFile(new URL("../components/quote-dialog.tsx", import.meta.url), "utf8");
   assert.match(dialog, /está bajo el objetivo/);
   assert.match(dialog, /Calcular precios faltantes/);
+});
+
+test("conversion counts only sent quotes, ignores incomplete rates and groups loss reasons", async () => {
+  const { conversionSummary } = await load("/lib/conversion.ts");
+  const q = (id, status, total, extra = {}, currency = "CLP", issueDate = "2026-03-10") => ({ publicId: id, rootPublicId: id, number: id, revision: 1, clientPublicId: "c", clientName: "C", project: "P", issueDate, status, currency, netSubtotal: String(total), total: String(total), updatedAt: issueDate, payloadJson: JSON.stringify(extra) });
+  const quotes = [q("1", "Aprobada", 1000), q("2", "Rechazada", 400, { lost_reason: "price" }), q("3", "Rechazada", 600, { lost_reason: "price" }), q("4", "Rechazada", 100), q("5", "Enviada", 50), q("6", "Borrador", 999), q("7", "Aprobada", 10, {}, "USD"), q("8", "Rechazada", 5, { lost_reason: "price" }, "CLP", "2025-01-01")];
+  const all = conversionSummary(quotes);
+  assert.deepEqual([all.sent, all.approved, all.lost, all.open], [7, 2, 4, 1]);   // el borrador no cuenta
+  assert.equal(all.rate, 33.3);
+  assert.deepEqual(all.reasons.map((r) => `${r.code}:${r.count}`), ["price:3", "none:1"]);
+  assert.equal(all.reasons[1].label, "Sin motivo");
+  assert.equal(all.byCurrency.find((c) => c.currency === "CLP").lost, 1105);
+  const recent = conversionSummary(quotes, "2026-01-01");
+  assert.equal(recent.lost, 3);
+  assert.equal(conversionSummary([q("9", "Enviada", 5)]).rate, null);
+});
+
+test("marking an offer lost needs a reason and a sent quote, can be reopened and respects permissions", async () => {
+  const { POST } = await load("/app/api/quote-flow/route.ts");
+  state.permissions = ["quotes.read", "quotes.flow", "quotes.approve"];
+  const now = "2026-03-01T00:00:00.000Z";
+  const insert = (id, owner, status, locked) => sqlite.prepare(`INSERT INTO quotes (public_id, owner_email, number, root_public_id, client_name, project, issue_date, status, locked, payload_json, updated_at) VALUES (?, ?, ?, ?, 'C', 'P', '2026-03-01', ?, ?, '{}', ?)`).run(id, owner, `N-${id}`, id, status, locked, now);
+  insert("lost-quote-1", state.owner, "Enviada", 1); insert("lost-draft-1", state.owner, "Borrador", 0); insert("lost-other-1", "otro@x.cl", "Enviada", 1);
+  const call = async (body) => { const r = await POST(new Request("http://x/api/quote-flow", { method: "POST", body: JSON.stringify(body) })); return { status: r.status, body: await r.json() }; };
+  assert.equal((await call({ action: "lose", quotePublicId: "lost-quote-1" })).status, 400);                       // falta el motivo
+  assert.equal((await call({ action: "lose", quotePublicId: "lost-quote-1", reason: "inventado" })).status, 400);   // motivo inválido
+  assert.equal((await call({ action: "lose", quotePublicId: "lost-draft-1", reason: "price" })).status, 409);       // no está enviada
+  assert.equal((await call({ action: "lose", quotePublicId: "lost-other-1", reason: "price" })).status, 404);       // otra cuenta
+  assert.equal((await call({ action: "reopen", quotePublicId: "lost-quote-1" })).status, 409);                      // aún no está perdida
+  const ok = await call({ action: "lose", quotePublicId: "lost-quote-1", reason: "price", detail: "Muy caro" });
+  assert.equal(ok.status, 200);
+  const row = sqlite.prepare("SELECT status, payload_json FROM quotes WHERE public_id = 'lost-quote-1'").get();
+  assert.equal(row.status, "Rechazada");
+  assert.equal(JSON.parse(row.payload_json).lost_reason, "price");
+  assert.equal((await call({ action: "lose", quotePublicId: "lost-quote-1", reason: "price" })).status, 409);       // ya perdida
+  assert.equal(sqlite.prepare("SELECT event_type FROM quote_events WHERE quote_public_id = 'lost-quote-1' ORDER BY rowid DESC").get().event_type, "PERDIDA");
+  state.permissions = ["quotes.read", "quotes.flow"];
+  assert.equal((await call({ action: "reopen", quotePublicId: "lost-quote-1" })).status, 403);                      // sin quotes.approve
+  state.permissions = ["quotes.read", "quotes.flow", "quotes.approve"];
+  assert.equal((await call({ action: "reopen", quotePublicId: "lost-quote-1" })).status, 200);
+  assert.equal(sqlite.prepare("SELECT status FROM quotes WHERE public_id = 'lost-quote-1'").get().status, "Enviada");
+  state.permissions = ["clients.read", "clients.write", "quotes.read", "quotes.write", "catalog.write", "catalog.read"];
+});
+
+test("global search ignores accents, shows only the latest revision and caps each kind", async () => {
+  const { searchAll } = await load("/lib/global-search.ts");
+  const quote = (publicId, rootPublicId, number, revision, clientName = "Ingeniería Pérez") => ({ publicId, rootPublicId, number, revision, clientName, project: "Tablero MCC", status: "Enviada", updatedAt: "2026-01-01" });
+  const sources = {
+    quotes: [quote("a1", "a", "COT-001", 1), quote("a2", "a", "COT-001-R02", 2), quote("b1", "b", "COT-002", 1, "Otra SA")],
+    clients: Array.from({ length: 9 }, (_, i) => ({ publicId: `c${i}`, name: `Pérez ${i}`, taxId: "", contactName: "", email: "" })),
+    catalog: [{ publicId: "k1", code: "MAN-001", name: "Contactor 25A", category: "Tableros", description: "" }],
+    orders: [{ publicId: "o1", number: "OT-1", clientName: "Ingeniería Pérez", project: "Planta", status: "Pendiente" }],
+  };
+  assert.deepEqual(searchAll("", sources), []);
+  const hits = searchAll("INGENIERIA perez", sources);
+  assert.deepEqual(hits.map((h) => `${h.kind}:${h.id}`), ["quote:a2", "order:o1"]);   // solo R02 y no la R01
+  assert.equal(searchAll("pérez", sources).filter((h) => h.kind === "client").length, 5);
+  assert.equal(searchAll("contactor 25a", sources)[0].kind, "catalog");
+  assert.deepEqual(searchAll("zzz", sources), []);
+  assert.deepEqual(searchAll("COT", { ...sources, quotes: [] }).filter((h) => h.kind === "quote"), []);
+});
+
+test("backup export needs the settings permission, stays in the account and leaves out credentials", async () => {
+  const { GET } = await load("/app/api/backup/route.ts");
+  state.permissions = ["clients.read"];
+  assert.equal((await GET()).status, 403);
+  state.permissions = ["settings.manage"];
+  sqlite.prepare("INSERT INTO clients (public_id, owner_email, name) VALUES ('bk-c1', ?, 'Cliente Respaldo')").run(state.owner);
+  sqlite.prepare("INSERT INTO clients (public_id, owner_email, name) VALUES ('bk-c2', 'otro@x.cl', 'Cliente Ajeno')").run();
+  const response = await GET();
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-disposition"), /Respaldo_SOLIS_\d{4}-\d{2}-\d{2}\.json/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const text = await response.text();
+  const body = JSON.parse(text);
+  assert.equal(body.format, "solis.backup.v1");
+  assert.ok(body.data.clients.some((c) => c.name === "Cliente Respaldo"));
+  assert.ok(!text.includes("Cliente Ajeno"));
+  assert.ok(!/password|credential|session/i.test(Object.keys(body.data).join(",")));
+  state.permissions = ["clients.read", "clients.write", "quotes.read", "quotes.write", "catalog.write", "catalog.read"];
+});
+
+test("supplier offer files match prices by code, description or contained text and parse Chilean numbers", async () => {
+  const { matchOfferFile, parsePrice } = await load("/lib/offer-import.ts");
+  const { rowKey } = await load("/lib/offer-compare.ts");
+  assert.equal(parsePrice("$ 1.234,50"), 1234.5);
+  assert.equal(parsePrice("1.234"), 1234);
+  assert.equal(parsePrice("12,5"), 12.5);
+  assert.equal(parsePrice("1234.5"), 1234.5);
+  assert.equal(parsePrice("0"), null);
+  assert.equal(parsePrice("a consultar"), null);
+  const row = (code, description, unit = "un") => ({ code, description, specification: "", brand: "", unit });
+  const rows = [row("C-25", "Contactor 25A"), row("", "Cable 2,5 mm² verde"), row("", "Interruptor termomagnético"), row("", "Otro")];
+  const table = [["Código", "Descripción", "Precio Unitario"], ["C-25", "Contactor tripolar 25 A", "$ 12.500"], ["X", "cable 2,5 mm verde 100m rollo", "$85.000"], ["", "Interruptor Termomagnético", "9.990,50"], ["", "Sin precio", "consultar"]];
+  const result = matchOfferFile(table, rows);
+  assert.equal(result.matched, 3);
+  assert.equal(result.prices[rowKey(rows[0])], "12500");          // por código
+  assert.equal(result.prices[rowKey(rows[2])], "9990.5");         // por descripción igual, sin tildes ni mayúsculas
+  assert.equal(result.prices[rowKey(rows[1])], "85000");          // descripción del proveedor que contiene la nuestra
+  assert.deepEqual(result.unmatched, ["Otro"]);
+  assert.equal(matchOfferFile([["Descripción", "Precio"], ["Cable 4 mm azul", "10"], ["ab", "5"]], rows).matched, 0);   // nada parecido: no se adivina
+  assert.throws(() => matchOfferFile([["Descripción", "Cantidad"], ["a", "1"]], rows), /precio/);
+  assert.throws(() => matchOfferFile([["Precio"], ["10"]], rows), /descripción o de código/);
+  assert.throws(() => matchOfferFile([["Precio"]], rows), /filas/);
+});
+
+test("the flow dialog offers lose, reopen and approve-and-create, and the top bar mounts the global search", async () => {
+  const dialogs = await readFile(new URL("../components/record-dialogs.tsx", import.meta.url), "utf8");
+  assert.match(dialogs, /Marcar como perdida/);
+  assert.match(dialogs, /Reabrir oferta/);
+  assert.match(dialogs, /Aprobar y crear orden/);
+  assert.match(dialogs, /await post\("approve"\);\s+try \{\s+const order = await post\("create_order"\)/);   // si aprobar falla, no se intenta la orden
+  const app = await readFile(new URL("../app/cotizador-app.tsx", import.meta.url), "utf8");
+  assert.ok(app.indexOf("<CommandPalette") < app.indexOf('aria-label="Nueva cotización"'));                       // en la barra superior, visible en todas las secciones
+  assert.match(app, /can\("quotes\.read"\) \? data\.quotes : \[\]/);                                               // solo busca lo que el rol puede leer
 });

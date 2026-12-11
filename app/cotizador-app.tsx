@@ -45,6 +45,8 @@ import { cachedQuoteDetail } from "@/lib/offline-records";
 
 
 import { CatalogImportPanel } from "@/components/catalog-import-panel";
+import { ClientHistoryDialog } from "@/components/client-history-dialog";
+import { CommandPalette } from "@/components/command-palette";
 import { ClientImportDialog } from "@/components/client-import-dialog";
 import { CatalogBundlesPanel } from "@/components/catalog-bundles-panel";
 import { MetalconPanel } from "@/components/metalcon-panel";
@@ -231,6 +233,7 @@ export default function CotizadorApp() {
   const [query, setQuery] = useState("");
   const [clientOpen, setClientOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
+  const [historyClient, setHistoryClient] = useState<Client | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<ArchiveTarget | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [editingCatalog, setEditingCatalog] = useState<CatalogItem | null>(null);
@@ -795,6 +798,31 @@ export default function CotizadorApp() {
                 )}
               </Button>
             )}
+            <CommandPalette
+              sources={{
+                quotes: can("quotes.read") ? data.quotes : [],
+                clients: can("clients.read") ? data.clients : [],
+                catalog: can("catalog.read") ? data.catalogItems : [],
+                orders: can("orders.read") ? data.workOrders : [],
+              }}
+              onPick={(hit) => {
+                if (hit.kind === "quote") {
+                  const quote = data.quotes.find((item) => item.publicId === hit.id);
+                  setSection("quotes");
+                  setQuery(quote?.number ?? "");
+                  if (quote && (can("quotes.flow") || can("documents.quote"))) setSelectedQuote(quote);
+                } else if (hit.kind === "client") {
+                  setSection("clients"); setQuery(hit.title);
+                } else if (hit.kind === "catalog") {
+                  setSection("catalog"); setQuery(data.catalogItems.find((item) => item.publicId === hit.id)?.name ?? "");
+                } else {
+                  const order = data.workOrders.find((item) => item.publicId === hit.id);
+                  setSection("orders");
+                  setQuery(order?.number ?? "");
+                  if (order && (can("orders.write") || can("documents.order"))) setSelectedOrder(order);
+                }
+              }}
+            />
             <Badge
               variant="outline"
               className={
@@ -944,6 +972,15 @@ export default function CotizadorApp() {
                   clients={filteredClients}
                   onDelete={can("clients.write") ? (client) => void requestArchive({ kind: "client", publicId: client.publicId, title: client.name, updatedAt: client.updatedAt }) : undefined}
                   onEdit={can("clients.write") ? (client) => { setEditingClient(client); setClientOpen(true); } : undefined}
+                  onHistory={can("quotes.read") ? setHistoryClient : undefined}
+                />
+              )}
+              {historyClient && (
+                <ClientHistoryDialog
+                  client={historyClient}
+                  quotes={data.quotes}
+                  onClose={() => setHistoryClient(null)}
+                  onOpenQuote={can("quotes.flow") || can("documents.quote") ? (quote) => { setHistoryClient(null); setSection("quotes"); setSelectedQuote(quote); } : undefined}
                 />
               )}
               {section === "quotes" && can("quotes.read") && <QuoteTemplatesPanel version={templatesVersion} online={online} canWrite={can("quotes.write")} onUse={(id) => { setEditingQuote(null); setTemplateToUse(id); setQuoteOpen(true); }} />}

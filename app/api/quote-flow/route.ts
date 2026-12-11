@@ -7,10 +7,12 @@ import { authorizationResponse, requirePermission } from "@/lib/auth";
 import { documentScope, reserveDocumentSequence } from "@/lib/sequences";
 import { pendingMaterialPrices, readMaterialGroups } from "@/lib/material-groups";
 import { businessDate, businessYear } from "@/lib/dates";
+import { LOSS_REASON_CODES } from "@/lib/loss-reasons";
 import { canApprove, canCreateRevision, canCreateWorkOrder, canFreeze, revisionNumber } from "@/lib/workflow";
 
 const flowSchema = z.object({
-  action: z.enum(["lock", "revision", "approve", "create_order", "followup", "supplier_request"]),
+  action: z.enum(["lock", "revision", "approve", "create_order", "followup", "supplier_request", "lose", "reopen"]),
+  reason: z.enum(LOSS_REASON_CODES).optional(),
   quotePublicId: z.string().min(8),
   actor: z.string().trim().default(""),
   detail: z.string().trim().max(2000).default(""),
@@ -32,7 +34,7 @@ async function addEvent(ownerEmail: string, quotePublicId: string, eventType: st
 export async function POST(request: Request) {
   try {
     const input = flowSchema.parse(await request.json());
-    const session = await requirePermission(input.action === "approve" || input.action === "create_order" ? "quotes.approve" : "quotes.flow");
+    const session = await requirePermission(["approve", "create_order", "lose", "reopen"].includes(input.action) ? "quotes.approve" : "quotes.flow");
     const ownerEmail = session.ownerEmail;
     const actor = session.user.name || session.user.email;
     const db = getDb();
@@ -48,6 +50,24 @@ export async function POST(request: Request) {
       await addEvent(ownerEmail, quote.publicId, followup ? "SEGUIMIENTO_REALIZADO" : "SOLICITUD_PROVEEDOR", actor, input.detail || (followup ? "Seguimiento al cliente realizado." : "Se preparó una solicitud de precios a proveedor."));
       await writeAuditEvent(session, { action: followup ? "QUOTE_FOLLOWUP" : "QUOTE_SUPPLIER_REQUEST", entityType: "quote", entityPublicId: quote.publicId, detail: { number: quote.number } });
       return Response.json({ ok: true, message: followup ? "Seguimiento registrado." : "Solicitud registrada." });
+    }
+
+    if (input.action === "lose" || input.action === "reopen") {
+      const lose = input.action === "lose";
+      if (!quote.locked) return Response.json({ error: "Solo puede cerrar una oferta ya enviada (congelada)." }, { status: 409 });
+      if (lose && quote.status !== "Enviada") return Response.json({ error: "Solo una oferta enviada puede marcarse como perdida." }, { status: 409 });
+      if (lose && !input.reason) return Response.json({ error: "Indique el motivo de la pérdida." }, { status: 400 });
+      if (!lose && quote.status !== "Rechazada") return Response.json({ error: "Solo una oferta perdida puede reabrirse." }, { status: 409 });
+      const now = new Date().toISOString();
+      const changes = lose
+        ? { status: "Rechazada", lost_reason: input.reason, lost_detail: input.detail, lost_at: now }
+        : { status: "Enviada", lost_reason: "", lost_detail: "", lost_at: "" };
+      const updated = await db.update(quotes).set({ status: lose ? "Rechazada" : "Enviada", updatedAt: now, payloadJson: updatePayload(quote.payloadJson, changes) })
+        .where(and(eq(quotes.ownerEmail, ownerEmail), eq(quotes.publicId, quote.publicId), eq(quotes.updatedAt, quote.updatedAt), eq(quotes.status, quote.status))).returning({ publicId: quotes.publicId });
+      if (!updated.length) return Response.json({ error: "La cotización cambió en otro dispositivo. Actualice e intente de nuevo." }, { status: 409 });
+      await addEvent(ownerEmail, quote.publicId, lose ? "PERDIDA" : "REABIERTA", actor, lose ? `${input.reason}${input.detail ? ` · ${input.detail}` : ""}` : input.detail || "Oferta reabierta.");
+      await writeAuditEvent(session, { action: lose ? "QUOTE_LOST" : "QUOTE_REOPENED", entityType: "quote", entityPublicId: quote.publicId, detail: { number: quote.number, reason: input.reason ?? "" } });
+      return Response.json({ ok: true, message: lose ? "Oferta marcada como perdida." : "Oferta reabierta." });
     }
 
     if (input.action === "lock") {

@@ -17,6 +17,7 @@ export const companySettingsSchema = z.object({
   bank_notification_email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
   phone: z.string().trim().max(60).default(""),
   email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
+  alert_hour: z.string().trim().regex(/^([01]?\d|2[0-3])$/, "La hora del resumen debe estar entre 0 y 23.").or(z.literal("")).default(""),
   alert_email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
   accountant_email: z.union([z.literal(""), z.string().email().max(254)]).default(""),
   logo_jpeg: z.string().max(350000).refine((value) => !value || /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(value), "Use un logo JPEG válido.").default(""),
@@ -39,6 +40,6 @@ export function companyFormValues(company: Record<string, unknown>): CompanySett
     bank_account_type: bank("bank_account_type", "account_type"), bank_account_number: bank("bank_account_number", "account_number"),
     bank_notification_email: bank("bank_notification_email", "payment_email"),
     representative: str("representative", "contact_name"), phone: str("phone", "company_phone"),
-    email: str("email", "company_email"), accountant_email: str("accountant_email"), alert_email: str("alert_email"), logo_jpeg: str("logo_jpeg"),
+    email: str("email", "company_email"), accountant_email: str("accountant_email"), alert_email: str("alert_email"), alert_hour: str("alert_hour"), logo_jpeg: str("logo_jpeg"),
   };
 }

@@ -108,7 +108,7 @@ export function QuotesTable({
   );
 }
 
-export function ClientsTable({ clients, onEdit, onDelete }: { clients: Client[]; onEdit?: (client: Client) => void; onDelete?: (client: Client) => void }) {
+export function ClientsTable({ clients, onEdit, onDelete, onHistory }: { clients: Client[]; onEdit?: (client: Client) => void; onHistory?: (client: Client) => void; onDelete?: (client: Client) => void }) {
   return (
     <div className="overflow-hidden rounded-xl border bg-white shadow-sm">
       <Table className="mobile-card-table">
@@ -119,7 +119,7 @@ export function ClientsTable({ clients, onEdit, onDelete }: { clients: Client[];
             <TableHead>Contacto</TableHead>
             <TableHead>Correo</TableHead>
             <TableHead>Teléfono</TableHead>
-            {onEdit && <TableHead className="text-right">Acciones</TableHead>}
+            {(onEdit || onHistory) && <TableHead className="text-right">Acciones</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -131,11 +131,12 @@ export function ClientsTable({ clients, onEdit, onDelete }: { clients: Client[];
                 <TableCell data-label="Contacto">{c.contactName || "—"}{c.contacts?.length ? <span className="ml-1 text-xs text-slate-500">+{c.contacts.length} más</span> : null}</TableCell>
                 <TableCell data-label="Correo">{c.email || "—"}</TableCell>
                 <TableCell data-label="Teléfono">{c.phone || "—"}</TableCell>
-                {onEdit && (
+                {(onEdit || onHistory) && (
                   <TableCell data-label="Acciones" className="text-right"><div className="flex flex-wrap justify-end gap-2">
-                    <Button variant="outline" size="sm" onClick={() => onEdit(c)}>
+                    {onHistory && <Button variant="ghost" size="sm" onClick={() => onHistory(c)}>Historial</Button>}
+                    {onEdit && <Button variant="outline" size="sm" onClick={() => onEdit(c)}>
                       <PenLine /> Editar
-                    </Button>
+                    </Button>}
                     {onDelete && <Button size="sm" variant="ghost" className="text-red-700" onClick={() => onDelete(c)}>Eliminar</Button>}
                     </div></TableCell>
                 )}
@@ -144,7 +145,7 @@ export function ClientsTable({ clients, onEdit, onDelete }: { clients: Client[];
           ) : (
             <TableRow>
               <TableCell
-                colSpan={onEdit ? 6 : 5}
+                colSpan={onEdit || onHistory ? 6 : 5}
                 className="h-28 text-center text-slate-500"
               >
                 Agregue su primer cliente o importe el respaldo v1.9.
